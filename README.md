@@ -21,6 +21,15 @@ To meet different user needs, NanoKVM-Pro offers two forms: NanoKVM-Desk and Nan
 
 NanoKVM-Pro uses the AX630 as its main control core, featuring an ARM 1.2G dual-core A53 CPU. The external 1GB LPDDR4 memory provides strong computing support for remote desktop connections. It has built-in HDMI loop-out and capture chips, offering up to 4K60FPS HDMI loop-out and 4K45FPS video capture. Thanks to AX630's efficient and powerful image processing architecture, NanoKVM-Pro can transmit high-resolution images with very low latency, with typical delays as low as 60ms at 2K resolution.
 
+## Radxa Zero (Amlogic S905Y2) port
+
+This fork maintains a port of the server and web UI to the **Radxa Zero (Amlogic S905Y2)** on the **`radxa-zero`** branch: pure-Go ffmpeg V4L2 video input, MJPEG-only streaming (the S905Y2 has no hardware H.264/H.265 encoder), a configfs USB HID gadget, and nmcli-based WiFi. `main` mirrors [sipeed/NanoKVM-Pro](https://github.com/sipeed/NanoKVM-Pro) and is kept in sync with it; all board-specific changes live on `radxa-zero`.
+
+- Deployment, gadget setup, and upstream sync instructions: [`radxa-zero/README.md`](radxa-zero/README.md)
+- Server porting notes: [`server/PORTING.md`](server/PORTING.md)
+
+> On Radxa Zero, do **not** use the web UI's *Settings → Update*: it is an AX630C Pro OTA package and will break the system.
+
 ## Specifications
 
 | Product       | NanoKVM-Pro | NanoKVM      | GxxKVM      | JxxKVM      |
