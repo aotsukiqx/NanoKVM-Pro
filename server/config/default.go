@@ -1,7 +1,7 @@
 package config
 
 var defaultConfig = &Config{
-	Proto: "http", // H618 default: no TLS cert shipped; set proto=https + certs to enable
+	Proto: "http", // S905Y2 default: no TLS cert shipped; set proto=https + certs to enable
 	Port: Port{
 		Http:  80,
 		Https: 443,

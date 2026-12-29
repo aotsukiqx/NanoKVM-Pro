@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 )
 
-// H618 port: there is no /proc/lt6911_info and no AX630C board. Hardware
+// S905Y2 port: there is no /proc/lt6911_info and no AX630C board. Hardware
 // identity is a free-form config label; GPIO pins come only from config
-// (sunxi numbering: pin = bank*32 + pin-in-bank). A pin of -1 or an absent
-// entry is UNTESTED and must never be written. This deliberately drops the
-// upstream Pro hard-coded GPIOs 35 (reset), 7 (power), 75 (power LED),
-// 74 (HDD LED) — they belong to the LT6911 board, not to the Zero 2W.
+// (Linux GPIO numbering: pin = bank*32 + pin-in-bank). A pin of -1 or an
+// absent entry is UNTESTED and must never be written. This deliberately drops
+// the upstream Pro hard-coded GPIOs 35 (reset), 7 (power), 75 (power LED),
+// 74 (HDD LED) — they belong to the LT6911 board, not to the Radxa Zero
+// (Amlogic S905Y2). HWVersionH618 is a legacy identifier from the original
+// Zero 2W (H618) scoping; the verified target is S905Y2.
 
 type HWVersion int
 
@@ -26,8 +28,9 @@ func (h HWVersion) String() string {
 	return "Unknown"
 }
 
-// GetHwVersion reports H618 when a config file was loaded (the port target);
-// it never probes /proc. DeviceNumber is the config label or "unknown".
+// GetHwVersion returns the legacy HWVersionH618 identifier (String() "H618")
+// when a config file was loaded; it never probes /proc. DeviceNumber is the
+// config label or "unknown".
 func GetHwVersion() HWVersion { return HWVersionH618 }
 
 func DeviceNumber() string {
@@ -37,7 +40,7 @@ func DeviceNumber() string {
 	return "unknown"
 }
 
-// GpioPath maps a sunxi pin number to its sysfs value path, or "" if disabled.
+// GpioPath maps a GPIO pin number to its sysfs value path, or "" if disabled.
 func GpioPath(pin int) string {
 	if pin < 0 {
 		return ""

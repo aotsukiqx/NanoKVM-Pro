@@ -2,11 +2,11 @@ package vm
 
 import "fmt"
 
-// H618 port: no /proc/lt6911_info/version. The Zero 2W has no LT6911
-// Desk/ATX LCD, so screen type is a fixed "H618" and LCD-only handlers
-// (screen-off schedules, display policy) report unsupported via their
-// existing non-Desk branches. screenTypeFromVersion is retained for the
-// existing unit test.
+// S905Y2 port: no /proc/lt6911_info/version. The Radxa Zero has no LT6911
+// Desk/ATX LCD, so screen type is the fixed legacy screenTypeH618 identifier
+// ("H618") and LCD-only handlers (screen-off schedules, display policy)
+// report unsupported via their existing non-Desk branches.
+// screenTypeFromVersion is retained for the existing unit test.
 type screenType string
 
 const (

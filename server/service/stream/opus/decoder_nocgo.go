@@ -3,7 +3,7 @@
 package opus
 
 // Pure-Go (CGO_ENABLED=0) stub for the libopus decoder. Audio input is
-// already a no-op on the H618/UVC producer (common.KvmVision.ReadAudio
+// already a no-op on the S905Y2/UVC producer (common.KvmVision.ReadAudio
 // returns -1), so decoding fails cleanly instead of breaking the static
 // arm64 build. Build with CGO_ENABLED=1 + libopus to restore real decoding.
 

@@ -1,21 +1,23 @@
 package common
 
-// KvmVision (H618 port): pure-Go replacement for the upstream cgo -lkvm
+// KvmVision (S905Y2 port): pure-Go replacement for the upstream cgo -lkvm
 // binding. It feeds the unchanged VideoHub consumption point by spawning
 // ffmpeg pipelines:
 //
-//	H.264: ffmpeg -f v4l2 -input_format <mjpeg|nv12> -video_size WxH
-//	       -framerate N -i <device> -c:v h264_v4l2m2m -b:v <kbps>k
-//	       -g <gop> [-rc_mode] -f h264 -
-//	MJPEG: same input, -c:v mjpeg -q:v <quality> -f mjpeg -
+//	MJPEG: ffmpeg -f v4l2 -input_format <mjpeg|nv12> -video_size WxH
+//	       -framerate N -i <device> -c:v mjpeg -q:v <quality> -f mjpeg -
+//	H.264: same input, -c:v h264_v4l2m2m -b:v <kbps>k -g <gop> [-rc_mode]
+//	       -f h264 -
 //
-// Stdout is split into Annex B access units (H.264: one AU per AU, result
-// IMG_H264_TYPE_IF for IDR, else PF; MJPEG: one frame per JPEG SOI..EOI,
-// result IMG_MJPEG_TYPE). H.265 is intentionally not produced: Cedrus on
-// sunxi-7.3 edge is assumed H.264-only, so ReadH265 returns -1 (UNTESTED
-// on hardware; see PORTING.md). ReadAudio returns -1 (no audio on UVC path).
-// A failed ffmpeg is observable via Status() and logrus errors, and the
-// pipeline is restarted lazily on the next read after a backoff.
+// The verified S905Y2 target has no hardware H.264/H.265 encoder, so
+// streaming is MJPEG-only: Screen/KvmVision default to MJPEG and
+// VideoHub.SetMode coerces non-MJPEG requests to MJPEG (h264_v4l2m2m fails
+// and reopens the capture card, toggling HDMI hotplug on the host). Stdout is
+// split into JPEG SOI..EOI frames (result IMG_MJPEG_TYPE) or Annex B access
+// units (H.264: IF for IDR, else PF). ReadH265 returns -1 (no HEVC produced),
+// ReadAudio returns -1 (no audio on the UVC path). A failed ffmpeg is
+// observable via Status() and logrus errors, and the pipeline is restarted
+// lazily on the next read after a backoff.
 
 import (
 	"bufio"
@@ -423,10 +425,10 @@ func (k *KvmVision) ReadH264(width, height, bitRate uint16) ([]byte, int) {
 }
 
 func (k *KvmVision) ReadH265(width, height, bitRate uint16) ([]byte, int) {
-	// No HEVC encoder in this port (Cedrus H.264 only, UNTESTED on hardware).
+	// No HEVC (or H.264) hardware encoder on the S905Y2; streaming is MJPEG-only.
 	// Returning -1 makes VideoHub surface a stream error instead of decoding
 	// H.264 bytes as H.265.
-	log.Debug("H.265 requested but not supported by the H618/UVC producer")
+	log.Debug("H.265 requested but not supported by the S905Y2/UVC producer")
 	return nil, -1
 }
 

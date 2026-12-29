@@ -30,58 +30,27 @@ changes relative to SIpeed upstream.
 |---|---|---|
 | `/opt/nanokvm/nanokvm` | cross-compiled server (`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build .`) | `server/scripts/install.sh` builds/installs it |
 | `/opt/nanokvm/web/` | `pnpm build` output of `web/` (`web/dist/`) | static web UI |
-| `/etc/nanokvm/config.json` | `server/config.example.json` | set `video.device` to `/dev/video1`, `video.inputFormat` `"mjpeg"` |
+| `/etc/nanokvm/config.json` | `server/config.example.json` | already targets `/dev/video1` (MS2109) with `video.inputFormat` `"mjpeg"` |
 | `/etc/nanokvm/usb-gadget.sh` | `radxa-zero/usb-gadget.sh` | mode 755 |
-| `nanokvm-gadget.service` | oneshot unit running `/etc/nanokvm/usb-gadget.sh` | creates `/dev/hidg*` before the server starts |
-| `nanokvm.service` | runs `/opt/nanokvm/nanokvm` with `KVM_CONFIG=/etc/nanokvm/config.json` | ordered after `nanokvm-gadget.service` |
+| `/etc/systemd/system/nanokvm-gadget.service` | `radxa-zero/nanokvm-gadget.service` | oneshot unit running `/etc/nanokvm/usb-gadget.sh`; creates `/dev/hidg*` before the server starts |
+| `/etc/systemd/system/nanokvm.service` | `radxa-zero/nanokvm.service` | runs `/opt/nanokvm/nanokvm` with `KVM_CONFIG=/etc/nanokvm/config.json`; ordered after `nanokvm-gadget.service` |
 
-`radxa-zero/install.sh` is an early bring-up helper kept for reference; the
-authoritative, verified deployment is the layout above.
+`radxa-zero/install.sh` is a **reference-only installation skeleton** for a
+staged `server/` + `web/` build plus these files; it has not been tested on
+hardware as written. The authoritative, verified deployment is the layout
+above.
 
-### Example systemd units
+### Systemd units
 
-`/etc/systemd/system/nanokvm-gadget.service`:
-
-```ini
-[Unit]
-Description=NanoKVM USB HID gadget (configfs g0)
-After=local-fs.target
-Before=nanokvm.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/etc/nanokvm/usb-gadget.sh
-ExecStop=/bin/sh -c 'G=/sys/kernel/config/usb_gadget/g0; [ -d "$G" ] || exit 0; echo "" > "$G/UDC" || true; rm -f "$G"/configs/c.1/hid.*; rmdir "$G"/functions/hid.* 2>/dev/null || true; rmdir "$G"/configs/c.1/strings/0x409 "$G"/configs/c.1 "$G"/strings/0x409 "$G" 2>/dev/null || true'
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`/etc/systemd/system/nanokvm.service`:
-
-```ini
-[Unit]
-Description=NanoKVM Server (Radxa Zero port)
-After=network.target nanokvm-gadget.service
-Wants=network.target nanokvm-gadget.service
-
-[Service]
-Type=simple
-ExecStart=/opt/nanokvm/nanokvm
-Environment=KVM_CONFIG=/etc/nanokvm/config.json
-Restart=on-failure
-RestartSec=3
-User=root
-Group=root
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start them:
+The verified unit files are committed in this directory:
+[`nanokvm-gadget.service`](nanokvm-gadget.service) (oneshot, creates
+`/dev/hidg*` before the server starts) and [`nanokvm.service`](nanokvm.service)
+(runs the server with `KVM_CONFIG=/etc/nanokvm/config.json`). Install them to
+`/etc/systemd/system/` and enable/start both:
 
 ```sh
+install -m 755 usb-gadget.sh /etc/nanokvm/usb-gadget.sh
+install -m 644 nanokvm-gadget.service nanokvm.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable nanokvm-gadget.service nanokvm.service
 systemctl restart nanokvm-gadget.service nanokvm.service

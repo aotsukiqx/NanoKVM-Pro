@@ -1,0 +1,13 @@
+[Unit]
+Description=NanoKVM USB HID gadget (configfs g0)
+After=local-fs.target
+Before=nanokvm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/nanokvm/usb-gadget.sh
+ExecStop=/bin/sh -c 'G=/sys/kernel/config/usb_gadget/g0; [ -d "$G" ] || exit 0; echo "" > "$G/UDC" || true; rm -f "$G"/configs/c.1/hid.*; rmdir "$G"/functions/hid.* 2>/dev/null || true; rmdir "$G"/configs/c.1/strings/0x409 "$G"/configs/c.1 "$G"/strings/0x409 "$G" 2>/dev/null || true'
+
+[Install]
+WantedBy=multi-user.target

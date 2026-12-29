@@ -7,7 +7,7 @@ import (
 	"NanoKVM-Server/config"
 )
 
-// H618 port: resolution comes from config (video.width/height), not from
+// S905Y2 port: resolution comes from config (video.width/height), not from
 // /proc/lt6911_info/{width,height}, which does not exist without the
 // LT6911 HDMI receiver.
 
@@ -94,7 +94,7 @@ func (s *Screen) Update(update func(*ScreenState)) {
 
 func (s *Screen) checkLocked() {
 	if time.Since(s.lastCheck) >= 5*time.Second {
-		// No hardware source for dimensions on H618: keep configured values.
+		// No hardware source for dimensions on S905Y2: keep configured values.
 		s.lastCheck = time.Now()
 	}
 	if s.FPS > 120 {

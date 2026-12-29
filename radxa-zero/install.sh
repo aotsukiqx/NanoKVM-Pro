@@ -1,11 +1,48 @@
 #!/bin/bash
-# First-boot / chroot overlay installer. UNTESTED on hardware. Run as root on the target.
+# Reference-only installation skeleton for Radxa Zero (Amlogic S905Y2).
+#
+# NOT tested on hardware as written: read radxa-zero/README.md first and adapt
+# paths/artifacts to your build. Run as root ON the Radxa Zero target.
+#
+# Installs a staged build of this repo's server/ and web/ together with the
+# radxa-zero/ config, gadget script and systemd units. Streaming is MJPEG-only
+# (the S905Y2 has no hardware H.264/H.265 encoder). Expected layout of $STAGE:
+#   $STAGE/nanokvm  cross-compiled server
+#                   (cd server && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o nanokvm .)
+#   $STAGE/web/     web UI build output
+#                   (cd web && pnpm install && pnpm build; copy web/dist)
+# $STAGE defaults to /tmp/nk-stage.
 set -euo pipefail
-apt-get update && apt-get install -y --no-install-recommends ffmpeg v4l-utils || echo "WARN: apt install failed"
-if ffmpeg -hide_banner -encoders 2>/dev/null | grep -iq 'h264_v4l2m2m'; then
-  echo "OK: h264_v4l2m2m encoder present"; ffmpeg -hide_banner -encoders | grep -i v4l2 || true
-else
-  echo "FAIL/UNTESTED: h264_v4l2m2m not found in ffmpeg -encoders -- rebuild ffmpeg with --enable-vaapi/--enable-v4l2-m2m or check Cedrus driver (see cedrus-dkms.sh)"; exit 1
+
+STAGE="${STAGE:-/tmp/nk-stage}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/.." && pwd)"
+
+# Runtime dependencies. MJPEG-only: no h264_v4l2m2m/Cedrus encoder is needed.
+apt-get update
+apt-get install -y --no-install-recommends ffmpeg v4l-utils
+
+[ -x "$STAGE/nanokvm" ] || { echo "missing $STAGE/nanokvm (see header)" >&2; exit 1; }
+[ -d "$STAGE/web" ] || { echo "missing $STAGE/web/ (see header)" >&2; exit 1; }
+
+install -d -m 755 /opt/nanokvm /opt/nanokvm/web /etc/nanokvm
+install -m 755 "$STAGE/nanokvm" /opt/nanokvm/nanokvm
+rm -rf /opt/nanokvm/web/*
+cp -R "$STAGE/web/." /opt/nanokvm/web/
+
+# server/config.example.json already targets the MS2109 capture card
+# (/dev/video1) with inputFormat "mjpeg". Keep an existing config if present.
+if [ ! -f /etc/nanokvm/config.json ]; then
+  install -m 644 "$REPO/server/config.example.json" /etc/nanokvm/config.json
 fi
-bash "$(dirname "$0")/usb-gadget.sh" || echo "WARN: usb-gadget setup failed (check UDC)"
-# WiFi: NetworkManager/wpa_supplicant first-run config is interactive; see go-server-notes.md / docs.
+
+install -m 755 "$HERE/usb-gadget.sh" /etc/nanokvm/usb-gadget.sh
+install -m 644 "$HERE/nanokvm-gadget.service" /etc/systemd/system/nanokvm-gadget.service
+install -m 644 "$HERE/nanokvm.service" /etc/systemd/system/nanokvm.service
+
+systemctl daemon-reload
+systemctl enable nanokvm-gadget.service nanokvm.service
+systemctl restart nanokvm-gadget.service nanokvm.service
+
+echo "installed /opt/nanokvm/nanokvm, /opt/nanokvm/web, /etc/nanokvm/config.json"
+echo "see radxa-zero/README.md; do NOT use the Web UI OTA update on Radxa Zero"

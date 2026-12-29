@@ -1,7 +1,7 @@
 #!/bin/sh
-# Cross-compile the H618 NanoKVM server and install it on the target.
-# Run as root ON the build host (or in Docker: golang:1.25). Requires
-# ffmpeg + nmcli on the target, and h264_v4l2m2m (Cedrus) in the kernel.
+# Cross-compile the Radxa Zero (S905Y2) NanoKVM server and install it on the
+# target. Run as root ON the build host (or in Docker: golang:1.25). Requires
+# ffmpeg + nmcli on the target (MJPEG-only; no hardware H.264/H.265 encoder).
 set -eu
 cd "$(dirname "$0")/.."
 BIN=/tmp/nanokvm-arm64

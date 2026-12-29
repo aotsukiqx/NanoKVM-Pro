@@ -1,5 +1,5 @@
 [Unit]
-Description=NanoKVM (H618 / Radxa Zero 2W port)
+Description=NanoKVM Server (Radxa Zero port)
 After=network.target
 Wants=network.target
 

@@ -1,0 +1,16 @@
+[Unit]
+Description=NanoKVM Server (Radxa Zero port)
+After=network.target nanokvm-gadget.service
+Wants=network.target nanokvm-gadget.service
+
+[Service]
+Type=simple
+ExecStart=/opt/nanokvm/nanokvm
+Environment=KVM_CONFIG=/etc/nanokvm/config.json
+Restart=on-failure
+RestartSec=3
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

@@ -7,9 +7,9 @@
   "jwt": { "secretKey": "", "refreshTokenDuration": 2678400, "revokeTokensOnLogout": true },
   "stun": "stun.l.google.com:19302",
   "turn": { "turnAddr": "", "turnUser": "", "turnCred": "" },
-  "deviceNumber": "nanokvm-zero2w-01",
+  "deviceNumber": "radxa-zero-01",
   "video": {
-    "device": "/dev/video0",
+    "device": "/dev/video1",
     "inputFormat": "mjpeg",
     "width": 1920,
     "height": 1080,

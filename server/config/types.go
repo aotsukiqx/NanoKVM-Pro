@@ -1,6 +1,6 @@
 package config
 
-// Config is the single JSON configuration file for the H618 port.
+// Config is the single JSON configuration file for the S905Y2 port.
 // Path: $KVM_CONFIG, else /etc/nanokvm/config.json (see config.go).
 // It replaces the upstream viper/YAML /etc/kvm/server.yaml; field names for
 // proto/port/cert/logger/jwt/stun/turn/authentication keep the same JSON keys
@@ -14,7 +14,7 @@ type Config struct {
 	JWT            JWT      `json:"jwt"`
 	Stun           string   `json:"stun"`
 	Turn           Turn     `json:"turn"`
-	DeviceNumber   string   `json:"deviceNumber"` // free-form label; no /proc/lt6911_info on H618
+	DeviceNumber   string   `json:"deviceNumber"` // free-form label; no /proc/lt6911_info on S905Y2
 	Video          Video    `json:"video"`
 	HID            HID      `json:"hid"`
 	WiFi           WiFi     `json:"wifi"`
@@ -49,9 +49,10 @@ type Turn struct {
 }
 
 // Video: UVC capture stick -> ffmpeg -> VideoHub (common.KvmVision).
-// InputFormat is a V4L2 pixel format (mjpeg or nv12); Cedrus h264_v4l2m2m
-// handles the encode. H.265 is not produced (no Cedrus HEVC encoder assumed
-// on sunxi-7.3 edge); H.265 stream modes report an error instead of lying.
+// InputFormat is a V4L2 pixel format (mjpeg or nv12). The verified S905Y2
+// target has no hardware H.264/H.265 encoder, so streaming is MJPEG-only
+// (VideoHub.SetMode coerces non-MJPEG requests to MJPEG). H.265 stream modes
+// report an error instead of lying.
 type Video struct {
 	Device       string `json:"device"`       // e.g. /dev/video0
 	InputFormat  string `json:"inputFormat"`  // mjpeg | nv12
@@ -78,10 +79,11 @@ type WiFi struct {
 	Interface string `json:"interface"` // default wlan0
 }
 
-// GPIOConf: Allwinner sunxi numbering, pin = bank*32 + pin-in-bank.
+// GPIOConf: Linux GPIO numbering, pin = bank*32 + pin-in-bank.
 // -1 (or absent) means UNTESTED/disabled: SetGpio/GetGpio refuse to touch it.
 // No upstream Pro pin (35/7/75/74) is carried over: those were LT6911-board
-// GPIOs, not H618 ones. Do not invent numbers here; measure on hardware.
+// GPIOs, not Radxa Zero (S905Y2) ones. Do not invent numbers here; measure on
+// hardware.
 type GPIOConf struct {
 	Enabled  bool         `json:"enabled"` // master switch, default false
 	Power    int          `json:"power"`   // UNTESTED
