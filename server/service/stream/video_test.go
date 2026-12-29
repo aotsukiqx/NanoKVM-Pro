@@ -172,12 +172,17 @@ func TestVideoModeSwitchCancelsBlockedOldHandoff(t *testing.T) {
 	old := h.Subscribe(common.STREAM_TYPE_H264_WEBRTC)
 	defer old.Close()
 	eventually(t, func() bool { return f.reads.Load() == 1 })
+	// The S905Y2 has no hardware H.264/H.265 encoder: any non-MJPEG request is
+	// coerced to MJPEG, and the old blocked handoff must still be cancelled.
 	h.SetMode(common.STREAM_TYPE_H265_DIRECT)
-	current := h.Subscribe(common.STREAM_TYPE_H265_DIRECT)
+	if !h.IsMode(common.STREAM_TYPE_MJPEG) {
+		t.Fatal("SetMode did not force MJPEG")
+	}
+	current := h.Subscribe(common.STREAM_TYPE_MJPEG)
 	defer current.Close()
 	frame := receive(t, current)
-	if frame.Result != 7 || !frame.KeyFrame || !h.IsCurrent(frame) {
-		t.Fatalf("bad first HEVC frame: %+v", frame)
+	if frame.Result != int(common.IMG_MJPEG_TYPE) || !frame.KeyFrame || !h.IsCurrent(frame) {
+		t.Fatalf("bad first MJPEG frame: %+v", frame)
 	}
 	closed := f.closes.Load()
 	old.Close()
@@ -187,14 +192,8 @@ func TestVideoModeSwitchCancelsBlockedOldHandoff(t *testing.T) {
 	// A late ICE callback may subscribe, but must not steal the selected mode.
 	late := h.Subscribe(common.STREAM_TYPE_H264_WEBRTC)
 	defer late.Close()
-	if !h.IsMode(common.STREAM_TYPE_H265_DIRECT) {
+	if !h.IsMode(common.STREAM_TYPE_MJPEG) {
 		t.Fatal("late subscriber changed mode")
-	}
-	h.SetMode(common.STREAM_TYPE_MJPEG)
-	jpeg := h.Subscribe(common.STREAM_TYPE_MJPEG)
-	defer jpeg.Close()
-	if frame := receive(t, jpeg); frame.Result != 0 || !frame.KeyFrame {
-		t.Fatal("bad JPEG recovery")
 	}
 }
 

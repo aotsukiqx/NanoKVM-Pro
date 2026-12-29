@@ -22,16 +22,20 @@ func (s *Service) SetGpio(c *gin.Context) {
 		return
 	}
 
-	device := ""
-	conf := config.GetInstance().Hardware
-
+	var device string
+	var ok bool
 	switch req.Type {
 	case "power":
-		device = conf.GPIOPower
+		device, ok = config.GpioConfigured("power")
 	case "reset":
-		device = conf.GPIOReset
+		device, ok = config.GpioConfigured("reset")
 	default:
 		rsp.ErrRsp(c, -2, fmt.Sprintf("invalid power event: %s", req.Type))
+		return
+	}
+	if !ok {
+		// UNTESTED/disabled: never guess a pin.
+		rsp.ErrRsp(c, -3, fmt.Sprintf("gpio %s not configured (UNTESTED)", req.Type))
 		return
 	}
 
@@ -54,13 +58,15 @@ func (s *Service) SetGpio(c *gin.Context) {
 func (s *Service) GetGpio(c *gin.Context) {
 	var rsp proto.Response
 
-	conf := config.GetInstance().Hardware
-
-	pwr, err := readGpio(conf.GPIOPowerLED)
-	if err != nil {
-		rsp.ErrRsp(c, -2, fmt.Sprintf("failed to read power led: %s", err))
-		return
-	}
+	pwr := false
+	if device, ok := config.GpioConfigured("powerLed"); ok {
+		v, err := readGpio(device)
+		if err != nil {
+			log.Warnf("powerLed read failed: %s", err)
+		} else {
+			pwr = v
+		}
+	} // unconfigured LED: report false instead of erroring
 
 	data := &proto.GetGpioRsp{
 		PWR: pwr,

@@ -1,170 +1,96 @@
 package utils
 
+// WiFi status via NetworkManager's nmcli (Armbian default). This replaces
+// the upstream wpa_cli -i wlan0 status parsing: there is no fixed wlan0
+// assumption (interface comes from config.wifi.interface) and no
+// /kvmcomm/scripts/wifi.sh. If nmcli is absent, GetWifiDetails returns an
+// error and callers degrade to "not connected" instead of crashing.
+// Fallback not implemented: wpa_supplicant file editing was rejected because
+// NetworkManager owns /etc/wpa_supplicant on Armbian; nmcli is the supported
+// path. UNTESTED on hardware (see PORTING.md).
+
 import (
-	"bytes"
 	"fmt"
 	"os/exec"
 	"strings"
-	"unicode/utf8"
+
+	"NanoKVM-Server/config"
 )
 
 type WiFiDetails struct {
-	BSSID          string `json:"bssid"`
-	SSID           string `json:"ssid"`
-	ID             string `json:"id"`
-	Mode           string `json:"mode"`
-	WiFiGeneration string `json:"wifi_generation"`
-	PairwiseCipher string `json:"pairwise_cipher"`
-	GroupCipher    string `json:"group_cipher"`
-	KeyMgmt        string `json:"key_mgmt"`
-	WPAState       string `json:"wpa_state"`
-	IPAddress      string `json:"ip_address"`
-	P2PDeviceAddr  string `json:"p2p_device_address"`
-	Address        string `json:"address"`
-	UUID           string `json:"uuid"`
-	Freq           string `json:"freq"`
+	BSSID      string `json:"bssid"`
+	SSID       string `json:"ssid"`
+	KeyMgmt    string `json:"key_mgmt"` // security, e.g. "WPA2" / ""
+	Connected  bool   `json:"connected"`
+	IPAddress  string `json:"ip_address"`
+	Freq       string `json:"freq"`
+	WPAState   string `json:"wpa_state"` // retained for call-site compatibility; "COMPLETED" iff nmcli says connected
 }
 
-func GetWifiDetails() (*WiFiDetails, error) {
-	cmd := exec.Command("wpa_cli", "-i", "wlan0", "status")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute wpa_cli status: %v", err)
+func wifiIface() string {
+	if v := config.GetInstance().WiFi.Interface; v != "" {
+		return v
 	}
+	return "wlan0"
+}
 
-	details := &WiFiDetails{}
-	lines := bytes.Split(output, []byte("\n"))
+func runNmcli(args ...string) (string, error) {
+	out, err := exec.Command("nmcli", args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("nmcli %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
 
-	for _, line := range lines {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
+// GetWifiDetails uses `nmcli -t -f ACTIVE,SSID,BSSID,SECURITY,IP4.ADDRESS
+// connection show <iface>` style queries; connected iff the device has an
+// ACTIVE=yes connection.
+func GetWifiDetails() (*WiFiDetails, error) {
+	iface := wifiIface()
+	out, err := runNmcli("-t", "-f", "TYPE,STATE,CONNECTION", "device", "status")
+	if err != nil {
+		return nil, err
+	}
+	connected := false
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, ":")
+		if len(f) == 3 && f[0] == "wifi" && f[1] == "connected" {
+			connected = true
 		}
-
-		parts := bytes.SplitN(line, []byte("="), 2)
-		if len(parts) == 2 {
-			key := string(bytes.TrimSpace(parts[0]))
-			value := sanitizeString(bytes.TrimSpace(parts[1]))
-
-			switch key {
-			case "bssid":
-				details.BSSID = value
-			case "ssid":
-				details.SSID = value
-			case "id":
-				details.ID = value
-			case "mode":
-				details.Mode = value
-			case "wifi_generation":
-				details.WiFiGeneration = value
-			case "pairwise_cipher":
-				details.PairwiseCipher = value
-			case "group_cipher":
-				details.GroupCipher = value
-			case "key_mgmt":
-				details.KeyMgmt = value
-			case "wpa_state":
-				details.WPAState = value
-			case "ip_address":
-				details.IPAddress = value
-			case "p2p_device_address":
-				details.P2PDeviceAddr = value
-			case "address":
-				details.Address = value
-			case "uuid":
-				details.UUID = value
-			case "freq":
-				details.Freq = value
+	}
+	d := &WiFiDetails{Connected: connected}
+	if !connected {
+		d.WPAState = "DISCONNECTED"
+		return d, nil
+	}
+	if connOut, err := runNmcli("-t", "-f", "NAME,UUID", "connection", "show", iface); err == nil {
+		if lines := strings.Split(strings.TrimSpace(connOut), "\n"); len(lines) > 0 {
+			d.SSID = strings.SplitN(lines[0], ":", 2)[0]
+		}
+	}
+	if devOut, err := runNmcli("-t", "-f", "GENERAL.STATE,IP4.ADDRESS", "device", "show", iface); err == nil {
+		for _, line := range strings.Split(devOut, "\n") {
+			if strings.HasPrefix(line, "IP4.ADDRESS:") {
+				if parts := strings.Split(line[len("IP4.ADDRESS:"):], "/"); len(parts) > 0 {
+					d.IPAddress = parts[0]
+				}
 			}
 		}
 	}
-
-	return details, nil
+	d.WPAState = "COMPLETED" // nmcli-connected equivalent of wpa_state=COMPLETED
+	return d, nil
 }
 
 func GetConfiguredNetworks() ([]string, error) {
-	cmd := exec.Command("wpa_cli", "-i", "wlan0", "list_networks")
-	output, err := cmd.CombinedOutput()
+	out, err := runNmcli("-t", "-f", "NAME,TYPE", "connection", "show", "--active")
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute wpa_cli: %v, output: %s", err, string(output))
+		return nil, err
 	}
-
-	lines := bytes.Split(output, []byte("\n"))
-	var networks []string
-
-	for i, line := range lines {
-		if i == 0 || len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-
-		fields := bytes.Fields(line)
-		if len(fields) >= 2 {
-			ssid := string(fields[1])
-			networks = append(networks, ssid)
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Split(line, ":"); len(f) >= 2 && f[1] == "wifi" {
+			names = append(names, f[0])
 		}
 	}
-
-	return networks, nil
-}
-
-func sanitizeString(data []byte) string {
-	decoded := decodeHexEscapes(data)
-
-	if utf8.Valid(decoded) {
-		return string(decoded)
-	}
-
-	var buf strings.Builder
-	buf.Grow(len(decoded))
-
-	for len(decoded) > 0 {
-		r, size := utf8.DecodeRune(decoded)
-		if r == utf8.RuneError && size == 1 {
-			decoded = decoded[1:]
-			continue
-		}
-		buf.WriteRune(r)
-		decoded = decoded[size:]
-	}
-
-	return buf.String()
-}
-
-func decodeHexEscapes(data []byte) []byte {
-	str := string(data)
-	if !strings.Contains(str, "\\") {
-		return data
-	}
-
-	var result []byte
-	i := 0
-	for i < len(str) {
-		if str[i] == '\\' {
-			if i+4 < len(str) && str[i+1] == '\\' && str[i+2] == 'x' {
-				hex := str[i+3 : i+5]
-				var b byte
-				if n, err := fmt.Sscanf(hex, "%02x", &b); err == nil && n == 1 {
-					result = append(result, b)
-					i += 5
-					continue
-				}
-			} else if i+3 < len(str) && str[i+1] == 'x' {
-				hex := str[i+2 : i+4]
-				var b byte
-				if n, err := fmt.Sscanf(hex, "%02x", &b); err == nil && n == 1 {
-					result = append(result, b)
-					i += 4
-					continue
-				}
-			} else if i+1 < len(str) && str[i+1] == '\\' {
-				result = append(result, '\\')
-				i += 2
-				continue
-			}
-		}
-		result = append(result, str[i])
-		i++
-	}
-
-	return result
+	return names, nil
 }

@@ -117,8 +117,7 @@ func getDeviceKey() string {
 func (s *Service) GetHardware(c *gin.Context) {
 	var rsp proto.Response
 
-	conf := config.GetInstance()
-	version := conf.Hardware.Version.String()
+	version := config.GetHwVersion().String()
 
 	rsp.OkRspWithData(c, &proto.GetHardwareRsp{
 		Version: version,

@@ -1,18 +1,16 @@
 package config
 
 import (
-	"bytes"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
 )
 
-const ConfigurationFile = "/etc/kvm/server.yaml"
+// ConfigurationFile is the single JSON config. $KVM_CONFIG overrides it.
+const ConfigurationFile = "/etc/nanokvm/config.json"
 
 var (
 	instance Config
@@ -21,110 +19,67 @@ var (
 
 func GetInstance() *Config {
 	once.Do(initialize)
-
 	return &instance
 }
 
+func configPath() string {
+	if p := os.Getenv("KVM_CONFIG"); p != "" {
+		return p
+	}
+	return ConfigurationFile
+}
+
 func initialize() {
-	if err := readByFile(); err != nil {
-		if errors.As(err, &viper.ConfigFileNotFoundError{}) {
-			create()
+	path := configPath()
+	if err := readFile(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			create(path)
 		}
-
-		if err = readByDefault(); err != nil {
-			log.Fatalf("Failed to read default configuration!")
+		if rerr := readFile(path); rerr != nil {
+			log.Println("using built-in default configuration")
+			*instancePtr() = *defaultConfig
 		}
-
-		log.Println("using default configuration")
 	}
-
-	if err := validate(); err != nil {
-		log.Fatalf("Failed to validate configuration!")
-	}
-
-	if err := viper.Unmarshal(&instance); err != nil {
-		log.Fatalf("Failed to parse configuration: %s", err)
-	}
-
+	validate()
 	checkDefaultValue()
-
 	if instance.Authentication == "disable" {
 		log.Println("NOTICE: Authentication is disabled! Please ensure your service is secure!")
 	}
-
-	log.Println("config loaded successfully")
+	log.Println("config loaded successfully from", path)
 }
 
-func readByFile() error {
-	viper.AddConfigPath(filepath.Dir(ConfigurationFile))
-	viper.SetConfigName(filepath.Base(ConfigurationFile))
-	viper.SetConfigType("yaml")
+func instancePtr() *Config { return &instance }
 
-	if err := viper.ReadInConfig(); err != nil {
+func readFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return err
 	}
-
-	return nil
+	return json.Unmarshal(data, &instance)
 }
 
-func readByDefault() error {
-	data, err := yaml.Marshal(defaultConfig)
+func create(path string) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("create config dir failed: %s", err)
+		return
+	}
+	data, err := json.MarshalIndent(defaultConfig, "", "  ")
 	if err != nil {
-		log.Printf("failed to marshal default config: %s", err)
-		return err
+		log.Printf("marshal default config failed: %s", err)
+		return
 	}
-
-	return viper.ReadConfig(bytes.NewBuffer(data))
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		log.Printf("create config failed: %s", err)
+		return
+	}
+	log.Printf("create file %s with default configuration", path)
 }
 
-// Create configuration file.
-func create() {
-	var (
-		file *os.File
-		data []byte
-		err  error
-	)
-
-	dir := filepath.Dir(ConfigurationFile)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		_ = os.MkdirAll(dir, 0o644)
-	}
-
-	file, err = os.OpenFile(ConfigurationFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		log.Printf("open config failed: %s", err)
+func validate() {
+	if instance.Port.Http > 0 && instance.Port.Https > 0 {
 		return
 	}
-	defer func() {
-		_ = file.Close()
-	}()
-
-	if data, err = yaml.Marshal(defaultConfig); err != nil {
-		log.Printf("failed to marshal default config: %s", err)
-		return
-	}
-
-	if _, err = file.Write(data); err != nil {
-		log.Printf("failed to save config: %s", err)
-		return
-	}
-
-	if err = file.Sync(); err != nil {
-		log.Printf("failed to sync config: %s", err)
-		return
-	}
-
-	log.Printf("create file %s with default configuration", ConfigurationFile)
-}
-
-func validate() error {
-	if viper.GetInt("port.http") > 0 && viper.GetInt("port.https") > 0 {
-		return nil
-	}
-
-	log.Println("configuration invalid, resetting to defaults")
-
-	create()
-
-	return readByDefault()
+	log.Println("configuration invalid, resetting ports to defaults")
+	instance.Port = defaultConfig.Port
 }

@@ -14,6 +14,13 @@ type Service struct {
 	video func() *VideoHub
 }
 
+// GetStatus exposes the UVC/ffmpeg producer state (running, mode, restarts,
+// last error) so encoder failures are observable instead of silent black screens.
+func (s *Service) GetStatus(c *gin.Context) {
+	c.JSON(200, gin.H{"code": 0, "msg": "ok", "data": common.GetKvmVision().Status()})
+}
+
+
 func NewService() *Service {
 	return &Service{video: GetVideoHub}
 }

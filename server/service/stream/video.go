@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"NanoKVM-Server/common"
+
+	log "github.com/sirupsen/logrus"
 )
 
 type videoSource interface {
@@ -110,6 +112,15 @@ func (h *VideoHub) IsMode(mode int) bool            { return int(h.mode.Load()) 
 func (h *VideoHub) IsCurrent(frame VideoFrame) bool { return h.generation.Load() == frame.Generation }
 
 func (h *VideoHub) SetMode(mode int) {
+	// This board (Amlogic S905Y2) has no V4L2 H.264/H.265 encoder: ffmpeg's
+	// h264_v4l2m2m fails instantly and the pipeline reopens /dev/videoX every
+	// couple of seconds. Each open/close makes the MS2109 capture card toggle
+	// HDMI hotplug on the host, which flickers the host's display. Force
+	// MJPEG regardless of which mode a client asks for.
+	if mode != common.STREAM_TYPE_MJPEG {
+		log.Warnf("video mode %d requested but this board only supports mjpeg; forcing mjpeg", mode)
+		mode = common.STREAM_TYPE_MJPEG
+	}
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
 	if !h.IsMode(mode) {

@@ -1,14 +1,15 @@
 package network
 
 import (
+	"bytes"
+	"NanoKVM-Server/config"
 	"NanoKVM-Server/proto"
 	"NanoKVM-Server/utils"
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"strconv"
+	"time"
 	"strings"
 	"unicode/utf8"
 
@@ -28,27 +29,49 @@ func (s *Service) ScanWifi(c *gin.Context) {
 		return
 	}
 
-	out, err := exec.Command(WiFiScript, "try_scan").CombinedOutput()
+	iface := config.GetInstance().WiFi.Interface
+	if iface == "" {
+		iface = "wlan0"
+	}
+	_ = exec.Command("nmcli", "device", "wifi", "rescan", "ifname", iface).Run()
+	time.Sleep(2 * time.Second)
+	out, err := exec.Command("nmcli", "-t", "-f", "SSID,BSSID,SIGNAL,FREQ,SECURITY", "device", "wifi", "list", "ifname", iface).CombinedOutput()
 	if err != nil {
 		rsp.ErrRsp(c, -2, "scan wifi failed")
-		log.Errorf("scan wifi failed, %s", err)
+		log.Errorf("nmcli scan failed, %s: %s", err, strings.TrimSpace(string(out)))
 		return
 	}
-	data := fixInvalidJSONEscapes(out)
-
 	var wifiList []*proto.WiFi
-	if err := json.Unmarshal(data, &wifiList); err != nil {
-		rsp.ErrRsp(c, -3, "scan wifi failed")
-		log.Errorf("parse wifi failed: %s", err)
-		return
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, ":")
+		if len(f) < 2 || f[0] == "" {
+			continue
+		}
+		w := &proto.WiFi{SSID: f[0], BSSID: bssidOrEmpty(f[1])}
+		if len(f) > 2 {
+			w.Signal, _ = strconv.Atoi(f[2])
+		}
+		if len(f) > 3 {
+			w.Frequency, _ = strconv.Atoi(f[3])
+		}
+		if len(f) > 4 {
+			w.Security = f[4]
+		}
+		wifiList = append(wifiList, w)
 	}
-
 	wifiList = removeConnected(wifiList)
-
-	rsp.OkRspWithData(c, &proto.ScanWifiRsp{
-		WifiList: wifiList,
-	})
+	rsp.OkRspWithData(c, &proto.ScanWifiRsp{WifiList: wifiList})
 	log.Debugf("scan wifi successfully, total: %d", len(wifiList))
+}
+
+func bssidOrEmpty(s string) string {
+	if s == "--" {
+		return ""
+	}
+	return s
 }
 
 func removeConnected(wifiList []*proto.WiFi) []*proto.WiFi {

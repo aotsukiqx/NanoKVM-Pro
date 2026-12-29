@@ -3,7 +3,6 @@ package network
 import (
 	"NanoKVM-Server/proto"
 	"NanoKVM-Server/utils"
-	"bytes"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -11,17 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"NanoKVM-Server/config"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	log "github.com/sirupsen/logrus"
 )
 
-const (
-	WiFiScript     = "/kvmcomm/scripts/wifi.sh"
-	WiFiApPassFile = "/tmp/ap.pass"
-)
+const WiFiApPassFile = "/tmp/ap.pass" // retained for AP-mode password check
 
 func (s *Service) GetWifi(c *gin.Context) {
 	var rsp proto.Response
@@ -82,7 +78,6 @@ func (s *Service) ConnectWifiNoAuth(c *gin.Context) {
 		return
 	}
 
-	_ = exec.Command(WiFiScript, "connect_stop").Run()
 
 	if err := connect(req.Ssid, req.Password); err != nil {
 		rsp.ErrRsp(c, -3, "set wifi failed")
@@ -122,7 +117,6 @@ func (s *Service) ConnectWifi(c *gin.Context) {
 		return
 	}
 
-	_ = exec.Command(WiFiScript, "connect_stop").Run()
 
 	if err := connect(req.Ssid, req.Password); err != nil {
 		rsp.ErrRsp(c, -2, "set wifi failed")
@@ -136,7 +130,6 @@ func (s *Service) ConnectWifi(c *gin.Context) {
 func (s *Service) DisconnectWifi(c *gin.Context) {
 	var rsp proto.Response
 
-	_ = exec.Command(WiFiScript, "connect_stop").Run()
 
 	for range 5 {
 		time.Sleep(2 * time.Second)
@@ -153,53 +146,27 @@ func connect(ssid string, password string) error {
 	if ssid == "" || len(password) > 128 {
 		return errors.New("invalid ssid or password")
 	}
-
-	_ = exec.Command(WiFiScript, "ap_stop").Run()
-	_ = exec.Command(WiFiScript, "connect_stop").Run()
-
-	var cmd *exec.Cmd
-	if password != "" {
-		cmd = exec.Command(WiFiScript, "connect_start", ssid, password)
-	} else {
-		cmd = exec.Command(WiFiScript, "connect_start", ssid)
+	iface := config.GetInstance().WiFi.Interface
+	if iface == "" {
+		iface = "wlan0"
 	}
-
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-
-	if err := cmd.Start(); err != nil {
-		log.Errorf("failed to start wifi connect command: %v", err)
+	// Remove any stale profile for this SSID first, then connect via nmcli.
+	_ = exec.Command("nmcli", "connection", "delete", ssid).Run()
+	args := []string{"device", "wifi", "connect", ssid, "ifname", iface}
+	if password != "" {
+		args = append(args, "password", password)
+	}
+	out, err := exec.Command("nmcli", args...).CombinedOutput()
+	if err != nil {
+		log.Errorf("nmcli connect failed: %v: %s", err, strings.TrimSpace(string(out)))
 		return err
 	}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- cmd.Wait()
-	}()
-
-	select {
-	case <-time.After(30 * time.Second):
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-			log.Errorf("failed to kill process group: %v", err)
-		}
-		_ = exec.Command(WiFiScript, "connect_stop").Run()
-		return errors.New("connect wifi timeout")
-	case err := <-done:
-		if err != nil {
-			log.Errorf("connect wifi err: %v, out: %s", err, out.String())
-			return err
-		}
-	}
-
 	for range 5 {
 		time.Sleep(2 * time.Second)
 		if isWifiConnected() {
 			return nil
 		}
 	}
-
 	return errors.New("connect wifi timeout")
 }
 

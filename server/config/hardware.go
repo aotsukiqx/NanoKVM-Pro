@@ -1,75 +1,81 @@
 package config
 
 import (
-	"os"
-	"regexp"
-	"strings"
+	"fmt"
+	"path/filepath"
 )
+
+// H618 port: there is no /proc/lt6911_info and no AX630C board. Hardware
+// identity is a free-form config label; GPIO pins come only from config
+// (sunxi numbering: pin = bank*32 + pin-in-bank). A pin of -1 or an absent
+// entry is UNTESTED and must never be written. This deliberately drops the
+// upstream Pro hard-coded GPIOs 35 (reset), 7 (power), 75 (power LED),
+// 74 (HDD LED) — they belong to the LT6911 board, not to the Zero 2W.
 
 type HWVersion int
 
 const (
 	HWVersionUnknown = iota
-	HWVersionDesk
-	HWVersionATX
-
-	HWVersionFile = "/proc/lt6911_info/version"
+	HWVersionH618
 )
 
-var HWPro = Hardware{
-	Version:      HWVersionDesk,
-	GPIOReset:    "/sys/class/gpio/gpio35/value",
-	GPIOPower:    "/sys/class/gpio/gpio7/value",
-	GPIOPowerLED: "/sys/class/gpio/gpio75/value",
-	GPIOHDDLed:   "/sys/class/gpio/gpio74/value",
+func (h HWVersion) String() string {
+	if h == HWVersionH618 {
+		return "H618"
+	}
+	return "Unknown"
 }
 
-func (h HWVersion) String() string {
-	switch h {
-	case HWVersionDesk, HWVersionATX:
-		return "Pro"
-	default:
-		return "Unknown"
-	}
-}
+// GetHwVersion reports H618 when a config file was loaded (the port target);
+// it never probes /proc. DeviceNumber is the config label or "unknown".
+func GetHwVersion() HWVersion { return HWVersionH618 }
 
 func DeviceNumber() string {
-	content, err := os.ReadFile(HWVersionFile)
-	if err != nil {
-		return "unknown"
+	if GetInstance().DeviceNumber != "" {
+		return GetInstance().DeviceNumber
 	}
-
-	parts := strings.Split(string(content), " ")
-	length := len(parts)
-
-	if length > 0 {
-		return parts[length-1]
-	}
-
 	return "unknown"
 }
 
-func GetHwVersion() HWVersion {
-	content, err := os.ReadFile(HWVersionFile)
-	if err != nil {
-		return HWVersionUnknown
+// GpioPath maps a sunxi pin number to its sysfs value path, or "" if disabled.
+func GpioPath(pin int) string {
+	if pin < 0 {
+		return ""
 	}
-
-	version := strings.ToLower(string(content))
-
-	var atx = regexp.MustCompile(`(?i)atx`)
-	var desk = regexp.MustCompile(`(?i)(desk)`)
-
-	switch {
-	case desk.MatchString(version):
-		return HWVersionDesk
-	case atx.MatchString(version):
-		return HWVersionATX
-	default:
-		return HWVersionUnknown
-	}
+	return filepath.Join("/sys/class/gpio", fmt.Sprintf("gpio%d", pin), "value")
 }
 
-func getHardware() (h Hardware) {
-	return HWPro
+// GpioConfigured reports whether a named control (power/reset/powerLed/hddLed)
+// is enabled in config and has a pin assigned.
+func GpioConfigured(name string) (string, bool) {
+	g := GetInstance().GPIO
+	if !g.Enabled {
+		return "", false
+	}
+	var pin int
+	switch name {
+	case "power":
+		pin = g.Power
+	case "reset":
+		pin = g.Reset
+	case "powerLed":
+		pin = g.PowerLED
+	case "hddLed":
+		pin = g.HDDLED
+	default:
+		return "", false
+	}
+	if p := GpioPath(pin); p != "" {
+		return p, true
+	}
+	return "", false
+}
+
+// Legacy Hardware accessor retained for vm/info.go; Version only.
+func getHardware() Hardware { return Hardware{Version: HWVersionH618} }
+
+// Hardware is kept as a small legacy shim; GPIO access goes through
+// GpioConfigured/GpioPath above, not through these fields.
+type Hardware struct {
+	Version HWVersion
 }
