@@ -3,6 +3,15 @@ import { Tooltip } from 'antd';
 import { MaximizeIcon, MinimizeIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+interface KeyboardLock {
+  lock?: (keys?: string[]) => Promise<void>;
+  unlock?: () => void;
+}
+
+function getKeyboard(): KeyboardLock | undefined {
+  return (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
+}
+
 export const Fullscreen = () => {
   const { t } = useTranslation();
 
@@ -10,30 +19,59 @@ export const Fullscreen = () => {
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      const active = !!document.fullscreenElement;
+      setIsFullscreen(active);
+
+      // Keyboard Lock only works while the document is actually fullscreen:
+      // calling lock() right after requestFullscreen() (before the transition
+      // finishes) is rejected, so (re)apply it here as well as in the click
+      // handler. With it active, browser shortcuts (Ctrl+W, Ctrl+T, Esc, F11…)
+      // are delivered to the page and forwarded to the remote host instead.
+      const keyboard = getKeyboard();
+      if (!keyboard) return;
+
+      if (active) {
+        keyboard.lock?.().catch(() => undefined);
+      } else {
+        keyboard.unlock?.();
+      }
     };
 
     onFullscreenChange();
-
     document.addEventListener('fullscreenchange', onFullscreenChange);
 
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
+      getKeyboard()?.unlock?.();
     };
   }, []);
 
-  function handleFullscreen() {
+  async function handleFullscreen() {
+    const keyboard = getKeyboard();
+    const element = document.documentElement;
+
     if (!document.fullscreenElement) {
-      const element = document.documentElement;
-      element.requestFullscreen();
+      try {
+        await element.requestFullscreen();
+      } catch {
+        return;
+      }
 
-      // @ts-expect-error - https://developer.mozilla.org/en-US/docs/Web/API/Keyboard/lock
-      navigator.keyboard?.lock();
+      // Request the lock while the click's user activation is still valid.
+      // Unsupported browsers (Safari/Firefox) throw/undefined and fall back to
+      // the page-level keydown handlers.
+      try {
+        await keyboard?.lock?.();
+      } catch {
+        // ignore
+      }
     } else {
-      document.exitFullscreen();
-
-      // @ts-expect-error - https://developer.mozilla.org/en-US/docs/Web/API/Keyboard/unlock
-      navigator.keyboard?.unlock();
+      keyboard?.unlock?.();
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // ignore
+      }
     }
   }
 

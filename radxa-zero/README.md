@@ -47,6 +47,12 @@ slow remote links (WiFi/VPN) on top of the MJPEG-only pipeline:
 - **Browser Backspace guard** (`web/src/pages/desktop/keyboard/index.tsx`):
   Backspace (unless editing a web input) and Alt+Left/Right no longer trigger
   browser history navigation while controlling the remote host.
+- **Fullscreen Keyboard Lock** (`web/src/pages/desktop/menu/fullscreen/index.tsx`):
+  fullscreen requests the Keyboard Lock API after `requestFullscreen()` resolves
+  (and re-applies it on `fullscreenchange`, releasing on exit/unmount), so
+  browser shortcuts such as Ctrl+W/T, Esc and F11 are forwarded to the target
+  host; exit with a long-press Esc or the menu toggle. OS-level shortcuts
+  (Win key, Alt+Tab) cannot be captured by the browser.
 - **Default MJPEG quality 60** (`config.example.json`, `web/src/jotai/screen.ts`,
   screen settings fallback): quality 80 saturated a ~4 Mbps remote link.
 
