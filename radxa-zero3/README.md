@@ -1,0 +1,168 @@
+# Radxa Zero 3W (RK3566) port — hardware H.264 via Rockchip MPP
+
+Status: **prepared before the board arrived** (2026-12-30). Items marked ⏳ are
+to be verified on hardware; everything else is from the research report
+`reports/2026-12-30-radxa-zero-3w-硬件编码-2493/` and upstream docs.
+
+This branch (`radxa-zero3`) is forked from `radxa-zero`. The server/web
+changes are board-generic; `video.encoder` defaults to `libx264`, so the
+existing Radxa Zero (S905Y2) deployment is unaffected.
+
+## What is different from the Radxa Zero (S905Y2)
+
+| | Radxa Zero (S905Y2) | Radxa Zero 3W (RK3566) |
+|---|---|---|
+| H.264 encoder | software libx264 (1080p ~27 fps, ~3 of 4 cores) | **hardware RKVENC via MPP** `h264_rkmpp` (1080p60 spec, ~50 fps measured by others; CPU idle) |
+| Kernel | Armbian mainline 6.18 current | **Armbian vendor 6.1.172** (mainline has no encoder node) — must be held |
+| Encoder path | V4L2/`libx264` | `/dev/mpp_service` (Rockchip MPP, not V4L2) |
+| ffmpeg | system `ffmpeg` (libx264) | `/usr/lib/jellyfin-ffmpeg/ffmpeg` (jellyfin-ffmpeg8 8.1.3-1 **resolute** arm64; `--enable-rkmpp --enable-rkrga`) |
+| USB | USB-C OTG (UDC `ff400000.usb`), USB-A host | **USB-C1** = USB 2.0 OTG **+ power**; **USB-C2** = USB 3.0 host (capture card). OTG needs overlay `rk3568-dwc3-peripheral` → UDC `23000000.usb` |
+| WiFi | brcmfmac | WiFi 6 AIC8800 (`aic8800_fdrv`, in Armbian image via PR #8049) |
+| Capture card node | `/dev/video1` was unstable | use `/dev/v4l/by-id/usb-MACROSILICON_USB_Video-video-index0` |
+
+## Server/web changes on this branch
+
+1. `video.encoder` config field (`libx264` default | `rkmpp`):
+   `server/config/types.go`, `server/config/default.go`,
+   `server/common/kvm_vision.go` `argsLocked()`.
+   `rkmpp` runs:
+   ```
+   ffmpeg -f v4l2 -input_format mjpeg -video_size WxH -framerate N -i <device> \
+     -c:v h264_rkmpp -rc_mode CBR|VBR -b:v <kbps>k -g <gop> -profile:v main \
+     -pix_fmt nv12 -bsf:v dump_extra=freq=keyframe -f h264 -
+   ```
+   `-rc_mode` follows `video.rateControl` (CBR when `cbr`).
+   `dump_extra=freq=keyframe` repeats SPS/PPS on every IDR so a viewer that
+   joins mid-stream (or reconnects inside the 30 s idle grace) gets
+   self-contained keyframes for `pumpH264`/WebCodecs. ⏳ verify on hardware
+   whether rkmpp already repeats SPS/PPS (duplicate parameter sets in one AU
+   are normally harmless, but check the AU contents).
+2. WebCodecs codec string is now derived from the first SPS of the keyframe
+   (`web/src/pages/desktop/screen/direct.worker.ts`): previously hardcoded
+   `avc1.42C028` (x264 baseline); rkmpp emits **main** profile (e.g.
+   `avc1.4D40xx`), so `avc1.PPCCLL` is built from SPS bytes.
+3. `radxa-zero3/config.json`: Zero 3W config (rkmpp, jellyfin-ffmpeg path,
+   by-id MS2109, 1080p30, 1500 kbps, cbr, https).
+4. `radxa-zero3/install.sh`: seeds config/cert, installs jellyfin-ffmpeg deb,
+   adds the OTG overlay, holds the kernel, installs server/web/gadget/units.
+
+## Artifacts already prepared (on the Mac, 2026-12-30)
+
+`~/Downloads/radxa-zero3w-prep/`:
+
+- `Armbian_26.11.3_Radxa-zero3_resolute_vendor_6.1.172_minimal.img.xz`
+  (410 MiB, sha256 `40667aa986c04707b5961a6166978bf1daab71040410c948cbad5888e47e85ca`,
+  matches the official `.sha`; from TUNA mirror of `dl.armbian.com/radxa-zero3/archive/`)
+- `jellyfin-ffmpeg8_8.1.3-1-resolute_arm64.deb`
+  (31 MiB; from `repo.jellyfin.org/files/ffmpeg/ubuntu/8.x/8.1.3-1/arm64/`)
+- `stage/`: `nanokvm` (arm64, `GOOS=linux GOARCH=arm64 CGO_ENABLED=0`),
+  `web/` (pnpm build), the deb, `config.json`, `usb-gadget.sh`, units,
+  `install.sh` — everything to `scp` to the board in one go.
+
+Rebuild:
+
+```sh
+cd server && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o ../stage/nanokvm .
+cd web && pnpm install && pnpm build && cp -R dist/. ../../stage/web/
+```
+
+## Day-0 (when the board arrives)
+
+### 1. Flash the SD card (from the Mac)
+
+```sh
+cd ~/Downloads/radxa-zero3w-prep
+diskutil list                                   # find the SD card, e.g. /dev/disk6
+xz -dc Armbian_*.img.xz | sudo dd of=/dev/rdiskN bs=4m status=progress
+```
+
+(needs a microSD ≥ 8 GB; 16 GB recommended — 1G/2G no-eMMC model boots from SD.)
+First boot: login `root` / `1234` (forces a password change).
+
+### 2. WiFi
+
+```sh
+nmcli device wifi connect "<ssid>" password "<pw>"
+ip a show wlan0 && iw dev wlan0 link            # AIC8800 driver loaded? rate?
+```
+Check whether the AP offers 5 GHz (the Radxa Zero setup was stuck on 2.4 GHz,
+5.5 Mbit/s — that was the other latency source). `iw phy0 info | grep -A8 "Band"`.
+
+### 3. Hold the vendor kernel (铁律: vendor 6.1 only)
+
+```sh
+sudo apt-mark hold $(dpkg -l 'linux-image-*' 'linux-dtb-*' | awk '/^ii/{print $2}')
+apt-mark showhold
+```
+Do **not** `apt upgrade` the kernel to current/mainline — it has no
+`/dev/mpp_service`, hardware encode dies. (install.sh does this too.)
+
+### 4. USB-C1 OTG overlay
+
+```sh
+ls /boot/dtb/rockchip/overlay | grep dwc3       # expect rk3568-dwc3-peripheral.dtbo
+# /boot/armbianEnv.txt: add (or prepend to)  overlays=rk3568-dwc3-peripheral
+sudo reboot
+ls /sys/class/udc                              # expect 23000000.usb
+```
+The gadget script picks the first UDC, so `/etc/nanokvm/usb-gadget.sh` is
+unchanged. USB-C1 is also the power input — ⏳ test power + gadget on the same
+port (use a solid 5V/2A+ supply).
+
+### 5. Install + deploy
+
+```sh
+scp -r ~/Downloads/radxa-zero3w-prep/stage colin@<ip>:/tmp/nk-stage
+ssh colin@<ip>
+cd /tmp/nk-stage && sudo ./install.sh           # uses /tmp/nk-stage
+```
+
+`install.sh` installs the jellyfin-ffmpeg deb (`apt-get install ./deb` pulls
+resolute libs), seeds `/etc/nanokvm/config.json`, generates the self-signed
+cert with the board IP, adds the overlay, holds the kernel, and installs
+`/opt/nanokvm`, the gadget script and the two systemd units. Reboot once more
+if it says "no UDC yet".
+
+### 6. Verify (must-pass checklist)
+
+- [ ] `/sys/class/udc` = `23000000.usb`; `cat /sys/class/udc/*/state` =
+      `configured` after plugging into the host; host lists `GLAB` / `GLAB HID`
+      and keyboard + relative mouse work (macOS: finish Keyboard Setup
+      Assistant; mouse mode = relative).
+- [ ] `/usr/lib/jellyfin-ffmpeg/ffmpeg -hide_banner -encoders | grep rkmpp`
+      shows `h264_rkmpp`; `ls -l /dev/mpp_service` (0600 root:root — nanokvm
+      runs as root, fine).
+- [ ] Open web UI over https; journal shows
+      `kvmvision: ffmpeg started (mode=h264_direct, restarts=1)` and ffmpeg is
+      **not** restart-looping; `pgrep -a ffmpeg` shows `-c:v h264_rkmpp`.
+- [ ] CPU during a 1080p30 stream: expect low (tens of percent, not ~300%);
+      `uptime` load stays < 2.
+- [ ] WebCodecs decodes from the first keyframe and after page reload inside
+      the 30 s grace (SPS/PPS repeated per IDR via `dump_extra`); check the
+      browser console for decoder errors and that the codec string derived is
+      `avc1.4D40xx` (main).
+- [ ] `pumpH264` AU splitting works: each keyframe AU = SPS+PPS(+SEI)+IDR
+      slices, P AUs split on `first_mb_in_slice == 0`; no stalled frames.
+- [ ] Latency/bitrate: `ss -tin '( sport = :443 )'` — no big send backlog;
+      tune `bitrateKbps` / fps in the UI (base config: 1080p30, 1500 kbps CBR).
+- [ ] Capture card on **USB-C2** (USB 3.0) via
+      `/dev/v4l/by-id/usb-MACROSILICON_USB_Video-video-index0`; survives reboot.
+- [ ] WiFi link: `iw dev wlan0 link` bitrate/band; long-run stability of the
+      AIC8800 driver.
+- [ ] Optional: rkvenc devfreq governor pinned to `performance`
+      (`ls /sys/class/devfreq/`; ffmpeg-rockchip issue #249: rkvenc stays at
+      297 MHz under FFmpeg load).
+- [ ] Reboot twice: gadget, capture by-id, overlay and config all persist.
+
+### Fallbacks / risks
+
+- If `h264_rkmpp` fails to start or segfaults with this jellyfin-ffmpeg
+  (Armbian vendor 6.1.172 compatibility is unverified on hardware): set
+  `"encoder": "libx264"` (and keep system ffmpeg or the jellyfin ffmpeg, which
+  still has libx264) to fall back to software encode.
+- If `dump_extra` shows duplicated SPS/PPS in the same AU and the decoder
+  complains, drop `-bsf:v dump_extra=freq=keyframe` from `argsLocked()` if the
+  encoder already repeats parameter sets on IDR.
+- MPP permissions: if the service is ever moved off root, add a udev rule for
+  `/dev/mpp_service` (MODE="0666").
+- The Web UI "update" tab is Sipeed OTA — do not use it on this port.

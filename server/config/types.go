@@ -63,6 +63,7 @@ type Video struct {
 	GOP          int    `json:"gop"`
 	MjpegQuality int    `json:"mjpegQuality"`
 	RateControl  string `json:"rateControl"` // cbr | vbr
+	Encoder      string `json:"encoder"`     // libx264 (default, any board) | rkmpp (Rockchip vendor kernel + MPP)
 	Ffmpeg       string `json:"ffmpeg"`      // binary path/name
 }
 

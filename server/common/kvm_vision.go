@@ -10,6 +10,11 @@ package common
 //	       -profile:v baseline -level 4.0 -b:v <kbps>k -g <gop> -f h264 -
 //	       (software encode: the S905Y2 has no V4L2 hardware encoder, but
 //	       4xA53 sustains ~27 fps at 1080p / ~2.5 Mbps)
+//	       or, with config video.encoder = "rkmpp" (Rockchip RK3566/RK3588
+//	       vendor kernel + MPP): h264_rkmpp -rc_mode <CBR|VBR> -b:v <kbps>k
+//	       -g <gop> -profile:v main -pix_fmt nv12 -bsf:v dump_extra -
+//	       (hardware encode via /dev/mpp_service; needs jellyfin-ffmpeg or
+//	       another rkmpp-enabled ffmpeg)
 //
 // Stdout is split into JPEG SOI..EOI frames (result IMG_MJPEG_TYPE) or Annex B
 // access units (H.264: one AU per picture, result IMG_H264_TYPE_IF for IDR,
@@ -167,10 +172,11 @@ func (k *KvmVision) argsLocked() []string {
 	switch k.mode {
 	case STREAM_TYPE_MJPEG:
 		args = append(args, "-c:v", "mjpeg", "-q:v", fmt.Sprintf("%d", qualityToQ(c.MjpegQuality)), "-f", "mjpeg", "-")
-	default: // H.264 family: software libx264. S905Y2 has no V4L2 hardware
-		// encoder (h264_v4l2m2m finds no device), but 4xA53 sustains ~27 fps
-		// 1080p with ultrafast/zerolatency at ~2-3 Mbps, which is what makes
-		// H.264 Direct (WebCodecs) usable over a slow link.
+	default: // H.264 family: software libx264 by default; "encoder": "rkmpp"
+		// switches to the Rockchip MPP hardware encoder (h264_rkmpp, needs an
+		// rkmpp-enabled ffmpeg such as jellyfin-ffmpeg). S905Y2 has no usable
+		// hardware encoder, so there libx264 stays (4xA53 sustains ~27 fps
+		// 1080p with ultrafast/zerolatency at ~2-3 Mbps).
 		bitrate := c.BitrateKbps
 		if bitrate <= 0 {
 			bitrate = 2500
@@ -178,18 +184,42 @@ func (k *KvmVision) argsLocked() []string {
 		if bitrate > 6000 {
 			bitrate = 6000 // cap: avoids queueing latency on slower links
 		}
-		args = append(args,
-			"-c:v", "libx264",
-			"-preset", "ultrafast",
-			"-tune", "zerolatency",
-			"-profile:v", "baseline",
-			"-level", "4.0",
-			"-b:v", fmt.Sprintf("%dk", bitrate),
-			"-maxrate", fmt.Sprintf("%dk", bitrate),
-			"-bufsize", fmt.Sprintf("%dk", bitrate),
-			"-g", fmt.Sprintf("%d", c.GOP),
-			"-pix_fmt", "yuv420p",
-			"-f", "h264", "-")
+		if strings.EqualFold(c.Encoder, "rkmpp") {
+			// Hardware encode via Rockchip MPP (/dev/mpp_service, vendor 6.1
+			// kernel; needs an ffmpeg built with rkmpp, e.g. jellyfin-ffmpeg).
+			// Used by the Radxa Zero 3W (RK3566) on the radxa-zero3 branch.
+			rc := "CBR"
+			if strings.EqualFold(c.RateControl, "vbr") {
+				rc = "VBR"
+			}
+			args = append(args,
+				"-c:v", "h264_rkmpp",
+				"-rc_mode", rc,
+				"-b:v", fmt.Sprintf("%dk", bitrate),
+				"-g", fmt.Sprintf("%d", c.GOP),
+				"-profile:v", "main",
+				"-pix_fmt", "nv12",
+				// rkmpp may only send SPS/PPS once at encoder start; repeat
+				// the parameter sets on every keyframe so a viewer that joins
+				// mid-stream (or reconnects within the 30 s grace, reusing the
+				// running ffmpeg) always gets self-contained IDRs for pumpH264
+				// / WebCodecs.
+				"-bsf:v", "dump_extra=freq=keyframe",
+				"-f", "h264", "-")
+		} else {
+			args = append(args,
+				"-c:v", "libx264",
+				"-preset", "ultrafast",
+				"-tune", "zerolatency",
+				"-profile:v", "baseline",
+				"-level", "4.0",
+				"-b:v", fmt.Sprintf("%dk", bitrate),
+				"-maxrate", fmt.Sprintf("%dk", bitrate),
+				"-bufsize", fmt.Sprintf("%dk", bitrate),
+				"-g", fmt.Sprintf("%d", c.GOP),
+				"-pix_fmt", "yuv420p",
+				"-f", "h264", "-")
+		}
 	}
 	return args
 }

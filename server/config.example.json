@@ -18,6 +18,7 @@
     "gop": 30,
     "mjpegQuality": 60,
     "rateControl": "vbr",
+    "encoder": "libx264",
     "ffmpeg": "ffmpeg"
   },
   "hid": { "keyboard": "/dev/hidg0", "mouse": "/dev/hidg1", "touchpad": "/dev/hidg2" },

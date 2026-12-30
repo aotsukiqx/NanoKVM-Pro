@@ -5,6 +5,7 @@ let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let rendering: boolean = false;
 let decoder: VideoDecoder | null = null;
 let config: { codec: string; optimizeForLatency: boolean } | null = null;
+let deriveH264Codec = false;
 
 const frameQueue = new Queue<VideoFrame>();
 
@@ -17,10 +18,14 @@ self.onmessage = (event: MessageEvent) => {
       canvas = offscreenCanvas;
       ctx = canvas!.getContext('2d') as OffscreenCanvasRenderingContext2D;
       config = {
-        // Matches x264 -profile:v baseline -level 4.0 (SPS: 42 C0 28).
+        // Fallback matches x264 -profile:v baseline -level 4.0 (SPS: 42 C0 28).
+        // The actual H.264 profile depends on the board's encoder (libx264
+        // baseline on S905Y2, h264_rkmpp main profile on RK3566), so for H.264
+        // the codec string is re-derived from the SPS of the first keyframe.
         codec: type === 'init_h265' ? 'hev1.1.6.L93.B0' : 'avc1.42C028',
         optimizeForLatency: true
       };
+      deriveH264Codec = type === 'init_h264';
       break;
     case 'ws_message':
       handleWsMessage(data);
@@ -44,6 +49,12 @@ function handleWsMessage(message: ArrayBuffer) {
     const data = new Uint8Array(message, 9);
 
     if (!decoder && isKeyFrame) {
+      if (deriveH264Codec && config) {
+        const spsCodec = codecFromAnnexBSps(data);
+        if (spsCodec && spsCodec !== config.codec) {
+          config = { ...config, codec: spsCodec };
+        }
+      }
       initializeDecoder();
     }
 
@@ -53,6 +64,29 @@ function handleWsMessage(message: ArrayBuffer) {
   } catch (error) {
     console.error('Error processing WebSocket message in worker:', error);
   }
+}
+
+// Builds a WebCodecs AVC codec string (avc1.PPCCLL) from the first SPS NAL in
+// an Annex B access unit: SPS payload bytes are profile_idc, constraint flags
+// and level_idc. Returns '' when the AU carries no SPS.
+function codecFromAnnexBSps(data: Uint8Array): string {
+  const hex = (b: number) => b.toString(16).padStart(2, '0').toUpperCase();
+  for (let i = 0; i + 4 < data.length; i++) {
+    if (data[i] !== 0 || data[i + 1] !== 0) continue;
+    let nal: number;
+    if (data[i + 2] === 1) {
+      nal = i + 3;
+    } else if (data[i + 2] === 0 && data[i + 3] === 1) {
+      nal = i + 4;
+    } else {
+      continue;
+    }
+    if (nal + 3 >= data.length) break;
+    if ((data[nal] & 0x1f) === 7) {
+      return `avc1.${hex(data[nal + 1])}${hex(data[nal + 2])}${hex(data[nal + 3])}`;
+    }
+  }
+  return '';
 }
 
 function initializeDecoder() {

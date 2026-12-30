@@ -30,6 +30,7 @@ var defaultConfig = &Config{
 		GOP:          30,
 		MjpegQuality: 80,
 		RateControl:  "vbr",
+		Encoder:      "libx264",
 		Ffmpeg:       "ffmpeg",
 	},
 	HID: HID{
@@ -69,6 +70,9 @@ func checkDefaultValue() {
 	}
 	if instance.Video.InputFormat == "" {
 		instance.Video.InputFormat = "mjpeg"
+	}
+	if instance.Video.Encoder == "" {
+		instance.Video.Encoder = defaultConfig.Video.Encoder
 	}
 	if instance.Video.Ffmpeg == "" {
 		instance.Video.Ffmpeg = "ffmpeg"
