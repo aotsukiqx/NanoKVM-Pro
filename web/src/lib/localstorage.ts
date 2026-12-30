@@ -13,6 +13,7 @@ const SKIP_BROWSER_NOTIFICATION_KEY = 'nano-kvm-skip-browser-notification';
 const MENU_DISABLED_ITEMS_KEY = 'nano-kvm-menu-disabled-items';
 const MENU_AUTO_HIDE_KEY = 'nano-kvm-menu-auto-hide';
 const POWER_CONFIRM_KEY = 'nano-kvm-power-confirm';
+const MAC_CMD_MAP_KEY = 'nano-kvm-mac-cmd-map';
 
 type ItemWithExpiry = {
   value: string;
@@ -173,4 +174,12 @@ export function getPowerConfirm() {
 
 export function setPowerConfirm(enabled: boolean) {
   localStorage.setItem(POWER_CONFIRM_KEY, String(enabled));
+}
+
+export function getMacCmdMap() {
+  return localStorage.getItem(MAC_CMD_MAP_KEY);
+}
+
+export function setMacCmdMap(enabled: boolean) {
+  localStorage.setItem(MAC_CMD_MAP_KEY, String(enabled));
 }

@@ -49,6 +49,10 @@ export const Desktop = () => {
       return cookieVideoMode;
     }
 
+    if (supportedModes.includes('h264-direct')) {
+      return 'h264-direct';
+    }
+
     return supportedModes.includes('h264-webrtc') ? 'h264-webrtc' : 'mjpeg';
   }
 

@@ -8,3 +8,6 @@ export const isKeyboardOpenAtom = atom(false);
 
 // leader key code for bypassing browser shortcuts (empty string means disabled)
 export const leaderKeyAtom = atom('');
+
+// map Right Alt to Cmd (Meta) for Mac targets (Windows hosts cannot send the Win key)
+export const macCmdMapAtom = atom(false);

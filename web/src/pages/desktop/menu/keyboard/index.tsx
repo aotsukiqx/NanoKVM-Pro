@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { MenuItem } from '@/components/menu-item.tsx';
 
+import { CmdKeyMap } from './cmd-key.tsx';
 import { LeaderKey } from './leader-key.tsx';
 import { Paste } from './paste.tsx';
 import { Shortcuts } from './shortcuts';
@@ -20,6 +21,7 @@ export const Keyboard = () => {
 
       <Divider style={{ margin: '5px 0', opacity: 0.5 }} />
 
+      <CmdKeyMap />
       <LeaderKey />
     </div>
   );

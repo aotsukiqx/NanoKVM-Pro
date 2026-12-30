@@ -118,6 +118,9 @@ const en = {
       placeholder: 'Please input',
       submit: 'Submit',
       virtual: 'Keyboard',
+      cmdMap: {
+        title: 'Left Alt as Cmd (Mac)'
+      },
       shortcut: {
         title: 'Shortcuts',
         custom: 'Custom',

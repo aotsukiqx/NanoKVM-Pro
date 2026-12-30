@@ -17,7 +17,8 @@ port lives on the `radxa-zero` branch of this fork.
 - **Video**: the MS2109 capture card shows up as **`/dev/video1`**. The S905Y2
   has no hardware H.264/H.265 encoder (`h264_v4l2m2m` finds no device), so
   H.264 is encoded in software with libx264 and H.265 is unsupported.
-  **H.264 WebRTC is now the default**; MJPEG remains the fallback.
+  **H.264 Direct (WebCodecs) is the default over HTTPS**; H.264 WebRTC and
+  MJPEG remain available.
 
 See [`server/PORTING.md`](../server/PORTING.md) for the full list of server-side
 changes relative to SIpeed upstream.
@@ -27,18 +28,33 @@ changes relative to SIpeed upstream.
 Beyond the base port, this fork carries low-latency streaming fixes tuned for
 slow remote links (WiFi/VPN):
 
-- **H.264 WebRTC is the default** (`server/common/kvm_vision.go`,
+- **H.264 Direct is the default over HTTPS** (`server/common/kvm_vision.go`,
   `web/src/lib/video.ts`, `pages/desktop/index.tsx`): software libx264
   (`ultrafast` + `zerolatency`, baseline level 4.0) sustains 1080p at ~27 fps
-  on the 4xA53, default **2500 kbps** with a **6000 kbps cap**; the web UI
-  offers H.264 WebRTC when `RTCRtpReceiver` reports `video/h264` and falls
-  back to MJPEG otherwise. H.265 requests fall back to MJPEG server-side.
-- **ICE UDP + TCP candidates** (`server/service/stream/webrtc/h264.go`):
-  WebRTC advertises UDP4/UDP6 and TCP4/TCP6 so it still connects when a
-  VPN/firewall blocks UDP.
-- **WebCodecs H.264 Direct needs https**: `h264-direct` requires a secure
-  context, so it is no longer offered and is unavailable on plain http; use
-  H.264 WebRTC over http or MJPEG.
+  on the 4xA53, default **2500 kbps** with a **6000 kbps cap**. The web UI
+  prefers `h264-direct` (WebCodecs, needs a secure context), then
+  `h264-webrtc` (when `RTCRtpReceiver` reports `video/h264`), then `mjpeg`.
+  H.265 requests fall back to MJPEG server-side.
+- **HTTPS is required for WebCodecs (verified setup)**: H.264 Direct only
+  needs the same **443 TCP** port as the web UI, so it works through
+  restrictive VPNs where WebRTC's ICE UDP/ephemeral ports fail. Generate a
+  self-signed cert with a SAN for the board's IP and enable TLS in
+  `/etc/nanokvm/config.json`:
+
+  ```sh
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
+    -keyout /etc/nanokvm/server.key -out /etc/nanokvm/server.crt \
+    -subj "/CN=nanokvm" -addext "subjectAltName=IP:192.168.2.51"
+  ```
+
+  Set `"proto": "https"`; `cert.crt`/`cert.key` default to
+  `/etc/nanokvm/server.crt` and `/etc/nanokvm/server.key`. HTTP on `:80`
+  307-redirects to `https://<host>`.
+- **H.264 WebRTC (UDP-capable alternative)**
+  (`server/service/stream/webrtc/h264.go`): works on plain http and
+  advertises UDP4/UDP6 plus TCP4/TCP6 ICE candidates, so it still connects
+  when a VPN/firewall blocks UDP.
+- **MJPEG remains the fallback** when neither H.264 decoder path is available.
 - **10 s per-frame write timeout** (`server/service/stream/mjpeg/streamer.go`):
   a slow client is no longer dropped after 1 s bursts; dead connections are
   still abandoned.
@@ -62,6 +78,14 @@ slow remote links (WiFi/VPN):
   browser shortcuts such as Ctrl+W/T, Esc and F11 are forwarded to the target
   host; exit with a long-press Esc or the menu toggle. OS-level shortcuts
   (Win key, Alt+Tab) cannot be captured by the browser.
+- **Left Alt as Cmd (Mac)** (`web/src/jotai/keyboard.ts`,
+  `web/src/lib/localstorage.ts`,
+  `web/src/pages/desktop/menu/keyboard/cmd-key.tsx`): the Keyboard menu's
+  "Left Alt as Cmd (Mac)" toggle maps Left Alt to Cmd (MetaLeft, persisted as
+  `nano-kvm-mac-cmd-map`), so **Ctrl+LeftAlt+Q** sends macOS **Ctrl+Cmd+Q**
+  (lock screen) and LeftAlt+Tab sends Cmd+Tab. The Win key cannot be captured
+  by browsers on Windows hosts (the OS reserves Win+* shortcuts even under
+  Keyboard Lock), and Alt+Tab is OS-reserved.
 - **Default MJPEG quality 60** (`config.example.json`, `web/src/jotai/screen.ts`,
   screen settings fallback): quality 80 saturated a ~4 Mbps remote link.
 - **Persist `jwt.secretKey`**: set it in `/etc/nanokvm/config.json` (the example

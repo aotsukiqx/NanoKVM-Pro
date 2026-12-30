@@ -6,14 +6,16 @@ import type { VideoMode as TVideoMode } from '@/types';
 import * as storage from '@/lib/localstorage.ts';
 import { videoModeAtom } from '@/jotai/screen.ts';
 
-// H.265 stays disabled: this board has no hardware encoder. H.264 WebRTC uses
-// software libx264 and is the preferred mode; H.264 Direct needs WebCodecs
-// (secure context / https); MJPEG is the universal fallback.
+// H.265 stays disabled: this board has no hardware encoder. Both H.264 modes
+// use software libx264; H.264 Direct (WebCodecs over WebSocket, needs https)
+// is preferred because it only needs the same TCP port as the web UI, while
+// H.264 WebRTC additionally needs ICE UDP/TCP connectivity. MJPEG is the
+// universal fallback.
 const videoModes = [
   { value: 'h265-webrtc', label: 'H.265 WebRTC', disabled: true },
   { value: 'h265-direct', label: 'H.265 Direct', disabled: true },
   { value: 'h264-webrtc', label: 'H.264 WebRTC' },
-  { value: 'h264-direct', label: 'H.264 Direct', disabled: true },
+  { value: 'h264-direct', label: 'H.264 Direct' },
   { value: 'mjpeg', label: 'MJPEG' }
 ];
 

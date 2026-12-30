@@ -104,6 +104,9 @@ const zh = {
       placeholder: '请输入内容',
       submit: '确定',
       virtual: '虚拟键盘',
+      cmdMap: {
+        title: '左 Alt 作为 Cmd（Mac）'
+      },
       shortcut: {
         title: '快捷键',
         custom: '自定义',

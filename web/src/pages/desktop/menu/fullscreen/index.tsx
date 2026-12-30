@@ -31,7 +31,10 @@ export const Fullscreen = () => {
       if (!keyboard) return;
 
       if (active) {
-        keyboard.lock?.().catch(() => undefined);
+        keyboard
+          .lock?.()
+          .then(() => console.info('[kvm] keyboard lock active'))
+          .catch((err) => console.warn('[kvm] keyboard lock failed:', err?.message || err));
       } else {
         keyboard.unlock?.();
       }
@@ -53,7 +56,8 @@ export const Fullscreen = () => {
     if (!document.fullscreenElement) {
       try {
         await element.requestFullscreen();
-      } catch {
+      } catch (err) {
+        console.warn('[kvm] requestFullscreen failed:', (err as Error)?.message || err);
         return;
       }
 
@@ -62,8 +66,9 @@ export const Fullscreen = () => {
       // the page-level keydown handlers.
       try {
         await keyboard?.lock?.();
-      } catch {
-        // ignore
+        console.info('[kvm] keyboard lock active');
+      } catch (err) {
+        console.warn('[kvm] keyboard lock failed:', (err as Error)?.message || err);
       }
     } else {
       keyboard?.unlock?.();

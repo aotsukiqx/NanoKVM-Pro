@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 
 import { getOperatingSystem } from '@/lib/browser.ts';
 import { KeyboardReport } from '@/lib/keyboard.ts';
 import { isModifier } from '@/lib/keymap';
+import * as storage from '@/lib/localstorage.ts';
 import { client, MessageEvent } from '@/lib/websocket.ts';
-import { isKeyboardEnableAtom } from '@/jotai/keyboard.ts';
+import { isKeyboardEnableAtom, macCmdMapAtom } from '@/jotai/keyboard.ts';
 
 import { Recorder } from './recorder.tsx';
 import { useAltGr } from './useAltGr.ts';
@@ -16,10 +17,20 @@ export const Keyboard = () => {
   const os = getOperatingSystem();
 
   const isKeyboardEnabled = useAtomValue(isKeyboardEnableAtom);
+  const macCmdMap = useAtomValue(macCmdMapAtom);
+  const setMacCmdMap = useSetAtom(macCmdMapAtom);
 
   const keyboardRef = useRef(new KeyboardReport());
   const pressedKeys = useRef(new Set<string>());
   const isComposing = useRef(false);
+
+  // Load the persisted Right Alt -> Cmd mapping.
+  useEffect(() => {
+    const saved = storage.getMacCmdMap();
+    if (saved !== null) {
+      setMacCmdMap(saved === 'true');
+    }
+  }, [setMacCmdMap]);
 
   // Send key event helper
   const sendKeyEvent = (type: 'keydown' | 'keyup', code: string) => {
@@ -54,7 +65,21 @@ export const Keyboard = () => {
       event.stopPropagation();
 
       const code = normalizeKeyCode(os, event);
-      if (!code || pressedKeys.current.has(code)) return;
+      if (!code) return;
+
+      // Left Alt -> Cmd mapping (Mac target from a Windows host, where the
+      // Win key can never reach the page). Left Alt never triggers the
+      // Windows AltGr synthesis, so Ctrl+LeftAlt+Q reaches the Mac as
+      // Ctrl+Cmd+Q (lock screen) without any spurious Control events.
+      if (macCmdMap && code === 'AltLeft') {
+        if (!pressedKeys.current.has('MetaLeft')) {
+          pressedKeys.current.add('MetaLeft');
+          sendKeyEvent('keydown', 'MetaLeft');
+        }
+        return;
+      }
+
+      if (pressedKeys.current.has(code)) return;
 
       // Handle leader key
       const leaderHandled = leaderKeyRef.current.handleKeyDown(code);
@@ -78,6 +103,14 @@ export const Keyboard = () => {
 
       const code = normalizeKeyCode(os, event);
       if (!code) return;
+
+      if (macCmdMap && code === 'AltLeft') {
+        if (pressedKeys.current.has('MetaLeft')) {
+          pressedKeys.current.delete('MetaLeft');
+          sendKeyEvent('keyup', 'MetaLeft');
+        }
+        return;
+      }
 
       // Handle leader key release
       const leaderHandled = leaderKeyRef.current.handleKeyUp(code);
@@ -149,7 +182,7 @@ export const Keyboard = () => {
 
       releaseKeys();
     };
-  }, [isKeyboardEnabled]);
+  }, [isKeyboardEnabled, macCmdMap]);
 
   // Some browsers still map Backspace to "Back" when keyboard capture is off
   // (e.g. while a settings/paste modal is open and focus is on the page

@@ -21,13 +21,20 @@ export function isH265Supported() {
 export function getSupportedVideoModes() {
   // The board (Amlogic S905Y2) has no hardware H.264 encoder, but software
   // libx264 at 1080p (~2.5 Mbps, ~27 fps) is far more link-efficient than
-  // MJPEG, so H.264 WebRTC is preferred when the browser can decode H.264
-  // (it works on plain http; WebCodecs/WebRTC-Direct needs a secure context).
-  // MJPEG stays as the universal fallback.
-  const modes: string[] = ['mjpeg'];
-  if (isH264WebrtcSupported()) {
-    modes.unshift('h264-webrtc');
+  // MJPEG. Preference order:
+  //  1. h264-direct (WebSocket + WebCodecs) — works through HTTP(S) only, no
+  //     extra UDP/ICE ports needed; needs a secure context (https).
+  //  2. h264-webrtc — works on plain http but needs UDP/TCP ICE connectivity
+  //     on ephemeral ports, which some VPN/firewall paths block.
+  //  3. mjpeg — universal fallback.
+  const modes: string[] = [];
+  if (isDecoderSupported()) {
+    modes.push('h264-direct');
   }
+  if (isH264WebrtcSupported()) {
+    modes.push('h264-webrtc');
+  }
+  modes.push('mjpeg');
   return modes;
 }
 
