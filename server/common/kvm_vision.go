@@ -6,15 +6,14 @@ package common
 //
 //	MJPEG: ffmpeg -f v4l2 -input_format <mjpeg|nv12> -video_size WxH
 //	       -framerate N -i <device> -c:v mjpeg -q:v <quality> -f mjpeg -
-//	H.264: same input, -c:v h264_v4l2m2m -b:v <kbps>k -g <gop> [-rc_mode]
-//	       -f h264 -
+//	H.264: same input, libx264 -preset ultrafast -tune zerolatency
+//	       -profile:v baseline -level 4.0 -b:v <kbps>k -g <gop> -f h264 -
+//	       (software encode: the S905Y2 has no V4L2 hardware encoder, but
+//	       4xA53 sustains ~27 fps at 1080p / ~2.5 Mbps)
 //
-// The verified S905Y2 target has no hardware H.264/H.265 encoder, so
-// streaming is MJPEG-only: Screen/KvmVision default to MJPEG and
-// VideoHub.SetMode coerces non-MJPEG requests to MJPEG (h264_v4l2m2m fails
-// and reopens the capture card, toggling HDMI hotplug on the host). Stdout is
-// split into JPEG SOI..EOI frames (result IMG_MJPEG_TYPE) or Annex B access
-// units (H.264: IF for IDR, else PF). ReadH265 returns -1 (no HEVC produced),
+// Stdout is split into JPEG SOI..EOI frames (result IMG_MJPEG_TYPE) or Annex B
+// access units (H.264: one AU per picture, result IMG_H264_TYPE_IF for IDR,
+// else PF). H.265 is not produced (no encoder; ReadH265 returns -1) and
 // ReadAudio returns -1 (no audio on the UVC path). A failed ffmpeg is
 // observable via Status() and logrus errors, and the pipeline is restarted
 // lazily on the next read after a backoff.
@@ -168,14 +167,29 @@ func (k *KvmVision) argsLocked() []string {
 	switch k.mode {
 	case STREAM_TYPE_MJPEG:
 		args = append(args, "-c:v", "mjpeg", "-q:v", fmt.Sprintf("%d", qualityToQ(c.MjpegQuality)), "-f", "mjpeg", "-")
-	default: // H.264 family
-		args = append(args, "-c:v", "h264_v4l2m2m", "-b:v", fmt.Sprintf("%dk", c.BitrateKbps), "-g", fmt.Sprintf("%d", c.GOP))
-		if c.RateControl == "cbr" {
-			args = append(args, "-rc_mode", "0")
-		} else {
-			args = append(args, "-rc_mode", "1")
+	default: // H.264 family: software libx264. S905Y2 has no V4L2 hardware
+		// encoder (h264_v4l2m2m finds no device), but 4xA53 sustains ~27 fps
+		// 1080p with ultrafast/zerolatency at ~2-3 Mbps, which is what makes
+		// H.264 Direct (WebCodecs) usable over a slow link.
+		bitrate := c.BitrateKbps
+		if bitrate <= 0 {
+			bitrate = 2500
 		}
-		args = append(args, "-f", "h264", "-")
+		if bitrate > 6000 {
+			bitrate = 6000 // cap: avoids queueing latency on slower links
+		}
+		args = append(args,
+			"-c:v", "libx264",
+			"-preset", "ultrafast",
+			"-tune", "zerolatency",
+			"-profile:v", "baseline",
+			"-level", "4.0",
+			"-b:v", fmt.Sprintf("%dk", bitrate),
+			"-maxrate", fmt.Sprintf("%dk", bitrate),
+			"-bufsize", fmt.Sprintf("%dk", bitrate),
+			"-g", fmt.Sprintf("%d", c.GOP),
+			"-pix_fmt", "yuv420p",
+			"-f", "h264", "-")
 	}
 	return args
 }
@@ -286,10 +300,15 @@ func (k *KvmVision) pumpMjpeg(r io.Reader) {
 }
 
 func (k *KvmVision) pumpH264(r io.Reader) {
-	// Split Annex B on 00 00 00 01 / 00 00 01, group NALs into access units
-	// (new AU at each slice header, NAL type 1/5, or SPS/PPS after an AU).
+	// Split Annex B on 00 00 00 01 / 00 00 01 and group NALs into access units
+	// (one frame per AU). x264 with -tune zerolatency uses sliced threads, so
+	// one picture is several slice NALs (1/5); a slice with first_mb_in_slice
+	// == 0 (the leading bit of the slice header is 1) starts a new picture.
+	// SPS/PPS/SEI stay in the same AU as the IDR slices that follow them so
+	// WebCodecs receives self-contained keyframes.
 	var cur []byte
 	var nals [][]byte
+	hasSlice := false
 	flush := func() {
 		if len(nals) == 0 {
 			return
@@ -306,6 +325,7 @@ func (k *KvmVision) pumpH264(r io.Reader) {
 		}
 		k.push(cur, res)
 		cur, nals = nil, nil
+		hasSlice = false
 	}
 	buf := make([]byte, 32*1024)
 	for {
@@ -339,21 +359,22 @@ func (k *KvmVision) pumpH264(r io.Reader) {
 				if len(nal) > 0 {
 					typ = int(nal[0] & 0x1F)
 				}
-				if typ == 1 || typ == 5 || typ == 7 || typ == 8 {
-					if len(nals) > 0 && typ != 8 {
+				isSlice := typ == 1 || typ == 5
+				if isSlice {
+					firstSlice := len(nal) > 1 && nal[1]&0x80 != 0
+					if hasSlice && firstSlice {
 						flush()
 					}
+				} else if typ == 7 && hasSlice {
+					flush()
 				}
-				codeLen := 4
-				if next < 0 {
-					// recompute actual start-code length for this NAL
-					_ = codeLen
-				}
-				_ = skip
 				startCode := []byte{0, 0, 0, 1}
 				cur = append(cur, startCode...)
 				cur = append(cur, nal...)
 				nals = append(nals, nal)
+				if isSlice {
+					hasSlice = true
+				}
 				data = payload
 				if next < 0 {
 					break
@@ -430,9 +451,9 @@ func (k *KvmVision) ReadH264(width, height, bitRate uint16) ([]byte, int) {
 }
 
 func (k *KvmVision) ReadH265(width, height, bitRate uint16) ([]byte, int) {
-	// No HEVC (or H.264) hardware encoder on the S905Y2; streaming is MJPEG-only.
-	// Returning -1 makes VideoHub surface a stream error instead of decoding
-	// H.264 bytes as H.265.
+	// No HEVC encoder on the S905Y2 (H.264 uses software libx264). Returning
+	// -1 makes VideoHub surface a stream error instead of decoding H.264 bytes
+	// as H.265.
 	log.Debug("H.265 requested but not supported by the S905Y2/UVC producer")
 	return nil, -1
 }
@@ -462,8 +483,12 @@ func (k *KvmVision) SetRateControl(mode uint8) int {
 func (k *KvmVision) SetBitrate(bitrate uint16) int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if bitrate > 0 {
+	if bitrate > 0 && k.cfg.BitrateKbps != int(bitrate) {
 		k.cfg.BitrateKbps = int(bitrate)
+		// ffmpeg reads -b:v at start; restart so a bitrate change applies now.
+		if k.running {
+			k.stopLocked()
+		}
 	}
 	return 0
 }
@@ -517,12 +542,10 @@ func (k *KvmVision) SetGop(gop uint8) int {
 func (k *KvmVision) SetHDMI(enable bool) int { return 0 }
 
 func (k *KvmVision) RequestIDR() int {
-	// ffmpeg restart is the reliable IDR source; only when no pipeline runs.
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if !k.running {
-		k.ensureLocked()
-	}
+	// x264 emits periodic IDRs (-g). Never start the encoder from here: this
+	// runs before ReadXxx switches KvmVision to the new mode, so ensureLocked
+	// would launch ffmpeg with the previous mode's args. The lazy start in
+	// pop() applies the right args instead.
 	return 0
 }
 

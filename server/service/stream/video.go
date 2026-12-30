@@ -127,7 +127,9 @@ func (h *VideoHub) SetMode(mode int) {
 	// couple of seconds. Each open/close makes the MS2109 capture card toggle
 	// HDMI hotplug on the host, which flickers the host's display. Force
 	// MJPEG regardless of which mode a client asks for.
-	if mode != common.STREAM_TYPE_MJPEG {
+	// H.264 (software libx264) works over WebRTC and Direct; H.265 falls back
+	// to MJPEG (no decoder/encoder path on this board).
+	if mode != common.STREAM_TYPE_MJPEG && mode != common.STREAM_TYPE_H264_WEBRTC && mode != common.STREAM_TYPE_H264_DIRECT {
 		log.Warnf("video mode %d requested but this board only supports mjpeg; forcing mjpeg", mode)
 		mode = common.STREAM_TYPE_MJPEG
 	}

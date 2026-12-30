@@ -45,7 +45,7 @@ export const Bitrate = () => {
     setIsLoading(true);
 
     const mode = value === 0 ? 'vbr' : 'cbr';
-    const bitrate = value === 0 ? 8000 : value;
+    const bitrate = value === 0 ? 2500 : value;
 
     try {
       let rsp = await api.setRateControlMode(mode);

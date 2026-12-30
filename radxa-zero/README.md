@@ -14,12 +14,10 @@ port lives on the `radxa-zero` branch of this fork.
   (`/dev/hidg0`), relative mouse (`/dev/hidg1`), and absolute touchpad
   (`/dev/hidg2`). USB strings are `GLAB` / `GLAB HID` / serial
   `GLAB-radxa-zero-01`; VID/PID `1d6b:0104`.
-- **Video**: the MS2109 capture card shows up as **`/dev/video1`** and streaming
-  is **MJPEG-only**. The S905Y2 has no hardware H.264/H.265 encoder;
-  `h264_v4l2m2m` fails and reopens the capture device every couple of seconds,
-  which toggles HDMI hotplug on the host and flickers its display. The server
-  (`server/service/stream/video.go`) forces MJPEG, and the web UI
-  (`web/src/lib/video.ts`) only offers MJPEG.
+- **Video**: the MS2109 capture card shows up as **`/dev/video1`**. The S905Y2
+  has no hardware H.264/H.265 encoder (`h264_v4l2m2m` finds no device), so
+  H.264 is encoded in software with libx264 and H.265 is unsupported.
+  **H.264 WebRTC is now the default**; MJPEG remains the fallback.
 
 See [`server/PORTING.md`](../server/PORTING.md) for the full list of server-side
 changes relative to SIpeed upstream.
@@ -27,9 +25,20 @@ changes relative to SIpeed upstream.
 ## Forked streaming and keyboard changes
 
 Beyond the base port, this fork carries low-latency streaming fixes tuned for
-slow remote links (WiFi/VPN) on top of the MJPEG-only pipeline:
+slow remote links (WiFi/VPN):
 
-- **MJPEG-only** streaming is forced for every request (see above).
+- **H.264 WebRTC is the default** (`server/common/kvm_vision.go`,
+  `web/src/lib/video.ts`, `pages/desktop/index.tsx`): software libx264
+  (`ultrafast` + `zerolatency`, baseline level 4.0) sustains 1080p at ~27 fps
+  on the 4xA53, default **2500 kbps** with a **6000 kbps cap**; the web UI
+  offers H.264 WebRTC when `RTCRtpReceiver` reports `video/h264` and falls
+  back to MJPEG otherwise. H.265 requests fall back to MJPEG server-side.
+- **ICE UDP + TCP candidates** (`server/service/stream/webrtc/h264.go`):
+  WebRTC advertises UDP4/UDP6 and TCP4/TCP6 so it still connects when a
+  VPN/firewall blocks UDP.
+- **WebCodecs H.264 Direct needs https**: `h264-direct` requires a secure
+  context, so it is no longer offered and is unavailable on plain http; use
+  H.264 WebRTC over http or MJPEG.
 - **10 s per-frame write timeout** (`server/service/stream/mjpeg/streamer.go`):
   a slow client is no longer dropped after 1 s bursts; dead connections are
   still abandoned.
@@ -55,6 +64,9 @@ slow remote links (WiFi/VPN) on top of the MJPEG-only pipeline:
   (Win key, Alt+Tab) cannot be captured by the browser.
 - **Default MJPEG quality 60** (`config.example.json`, `web/src/jotai/screen.ts`,
   screen settings fallback): quality 80 saturated a ~4 Mbps remote link.
+- **Persist `jwt.secretKey`**: set it in `/etc/nanokvm/config.json` (the example
+  ships `""`). When empty the server generates a new key on each start, so
+  every service restart invalidates existing logins.
 
 Connection start/end, subscribe/unsubscribe, mode changes and ffmpeg
 start/close are logged (`mjpeg:`, `stream:`, `kvmvision:` prefixes) so stream

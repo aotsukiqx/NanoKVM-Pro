@@ -17,7 +17,8 @@ self.onmessage = (event: MessageEvent) => {
       canvas = offscreenCanvas;
       ctx = canvas!.getContext('2d') as OffscreenCanvasRenderingContext2D;
       config = {
-        codec: type === 'init_h265' ? 'hev1.1.6.L93.B0' : 'avc1.42E01F',
+        // Matches x264 -profile:v baseline -level 4.0 (SPS: 42 C0 28).
+        codec: type === 'init_h265' ? 'hev1.1.6.L93.B0' : 'avc1.42C028',
         optimizeForLatency: true
       };
       break;
@@ -67,7 +68,7 @@ function initializeDecoder() {
   const init = {
     output: (frame: VideoFrame) => {
       frameQueue.enqueue(frame);
-      if (frameQueue.size >= 10) {
+      if (frameQueue.size >= 3) {
         frameQueue.dequeue()?.close();
       }
 

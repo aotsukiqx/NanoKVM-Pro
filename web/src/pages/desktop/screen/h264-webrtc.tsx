@@ -76,6 +76,7 @@ export const H264Webrtc = () => {
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
+  const [session, setSession] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -93,7 +94,23 @@ export const H264Webrtc = () => {
   const micTrackRef = useRef<MediaStreamTrack | null>(null);
 
   useEffect(() => {
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+
+    // The WebRTC session ends on network blips / server restarts; rebuild it
+    // instead of leaving a frozen or black screen.
+    function scheduleReconnect() {
+      if (disposed || reconnectTimer !== null) return;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        setSession((current) => current + 1);
+      }, 1500);
+    }
+
     const ws = api.webrtcH264();
+    ws.onclose = () => {
+      scheduleReconnect();
+    };
 
     const iceServers = [{ urls: ['stun:stun.l.google.com:19302'] }];
     const video = new RTCPeerConnection({ iceServers });
@@ -172,6 +189,10 @@ export const H264Webrtc = () => {
     video.onconnectionstatechange = () => {
       if (video.iceConnectionState === 'connected') {
         setIsLoading(false);
+      }
+
+      if (video.connectionState === 'failed' || video.connectionState === 'disconnected') {
+        scheduleReconnect();
       }
     };
 
@@ -275,6 +296,12 @@ export const H264Webrtc = () => {
     }, 10 * 1000);
 
     return () => {
+      disposed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+
       if (ws.readyState === WebSocket.OPEN) {
         ws.close();
       }
@@ -297,7 +324,7 @@ export const H264Webrtc = () => {
       micSenderRef.current = null;
       micTrackRef.current = null;
     };
-  }, []);
+  }, [session]);
 
   useEffect(() => {
     const audioElement = audioRef.current;

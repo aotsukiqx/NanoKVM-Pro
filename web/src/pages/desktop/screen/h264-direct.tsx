@@ -27,27 +27,44 @@ export const H264Direct = () => {
     const offscreen = canvasRef.current.transferControlToOffscreen();
     worker.postMessage({ type: 'init_h264', canvas: offscreen }, [offscreen]);
 
-    const ws = api.directH264();
-    ws.binaryType = 'arraybuffer';
+    let ws: ReturnType<typeof api.directH264> | null = null;
+    let reconnectTimer: number | null = null;
+    let disposed = false;
 
-    ws.onmessage = (event) => {
-      try {
-        worker.postMessage({ type: 'ws_message', data: event.data }, [event.data]);
-      } catch (error) {
-        console.error('Error processing WebSocket message:', error);
-      }
-    };
+    function connect() {
+      const socket = api.directH264();
+      ws = socket;
+      socket.binaryType = 'arraybuffer';
 
-    ws.onerror = () => {
-      worker.postMessage({ type: 'error' });
-    };
+      socket.onmessage = (event) => {
+        try {
+          worker.postMessage({ type: 'ws_message', data: event.data }, [event.data]);
+        } catch (error) {
+          console.error('Error processing WebSocket message:', error);
+        }
+      };
 
-    ws.onclose = () => {
-      worker.postMessage({ type: 'close' });
-    };
+      socket.onerror = () => {
+        worker.postMessage({ type: 'error' });
+      };
+
+      socket.onclose = () => {
+        worker.postMessage({ type: 'close' });
+        if (disposed) return;
+        // The stream ends on network blips / server restarts; reconnect and
+        // wait for the next keyframe instead of leaving a frozen canvas.
+        reconnectTimer = window.setTimeout(connect, 1500);
+      };
+    }
+
+    connect();
 
     return () => {
-      if (ws.readyState === 1) {
+      disposed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      if (ws && ws.readyState === 1) {
         ws.close();
       }
       worker.terminate();

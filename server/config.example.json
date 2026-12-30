@@ -14,7 +14,7 @@
     "width": 1920,
     "height": 1080,
     "fps": 30,
-    "bitrateKbps": 8000,
+    "bitrateKbps": 2500,
     "gop": 30,
     "mjpegQuality": 60,
     "rateControl": "vbr",

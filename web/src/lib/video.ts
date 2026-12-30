@@ -19,9 +19,25 @@ export function isH265Supported() {
 }
 
 export function getSupportedVideoModes() {
-  // The KVM board (Amlogic S905Y2) has no hardware H.264/H.265 encoder, so
-  // only MJPEG is available. Requesting an H.264 mode makes the server's
-  // ffmpeg fail and reopen the capture device every couple of seconds, which
-  // toggles HDMI hotplug on the host and flickers its display.
-  return ['mjpeg'];
+  // The board (Amlogic S905Y2) has no hardware H.264 encoder, but software
+  // libx264 at 1080p (~2.5 Mbps, ~27 fps) is far more link-efficient than
+  // MJPEG, so H.264 WebRTC is preferred when the browser can decode H.264
+  // (it works on plain http; WebCodecs/WebRTC-Direct needs a secure context).
+  // MJPEG stays as the universal fallback.
+  const modes: string[] = ['mjpeg'];
+  if (isH264WebrtcSupported()) {
+    modes.unshift('h264-webrtc');
+  }
+  return modes;
+}
+
+export function isH264WebrtcSupported() {
+  if (!isWebrtcSupported()) return false;
+  try {
+    if (!('getCapabilities' in RTCRtpReceiver)) return false;
+    const capabilities = RTCRtpReceiver.getCapabilities('video');
+    return !!capabilities?.codecs.some((codec) => codec.mimeType.toLowerCase() === 'video/h264');
+  } catch {
+    return false;
+  }
 }

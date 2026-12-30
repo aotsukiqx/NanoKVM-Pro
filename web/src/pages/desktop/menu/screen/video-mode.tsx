@@ -12,10 +12,7 @@ const videoGroups = [
   {
     key: 'h264',
     name: 'H.264',
-    modes: [
-      { key: 'h264-webrtc', name: 'H.264 WebRTC' },
-      { key: 'h264-direct', name: 'H.264 Direct ' }
-    ]
+    modes: [{ key: 'h264-webrtc', name: 'H.264 WebRTC' }]
   },
   {
     key: 'mjpeg',

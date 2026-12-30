@@ -84,13 +84,13 @@ export const Screen = () => {
   }
 
   async function updateBitrate(mode: string, bitrate: number) {
-    if (bitrate < 1000 || bitrate > 20000) {
-      bitrate = mode === 'vbr' ? 8000 : 5000;
+    if (mode === 'vbr' || bitrate < 1000 || bitrate > 20000) {
+      bitrate = 2500;
     }
 
     const rsp = await api.setQuality(bitrate);
     if (rsp.code !== 0) {
-      return 5000;
+      return 2500;
     }
 
     return bitrate;
@@ -111,12 +111,12 @@ export const Screen = () => {
 
   async function updateGop(gop: number) {
     if (gop < 1 || gop > 200) {
-      gop = 50;
+      gop = 30;
     }
 
     const rsp = await api.setGop(gop);
     if (rsp.code !== 0) {
-      return 50;
+      return 30;
     }
 
     return gop;
