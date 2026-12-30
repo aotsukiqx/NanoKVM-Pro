@@ -97,7 +97,8 @@ type VideoHub struct {
 // the capture display from the host's desktop; a brief grace period means
 // page reloads, mobile network blips and slow-client reconnects no longer
 // toggle the host display.
-const pipelineIdleGrace = 30 * time.Second
+// It is a var so tests can shorten the wait.
+var pipelineIdleGrace = 30 * time.Second
 
 var videoHubOnce sync.Once
 var videoHub *VideoHub

@@ -84,6 +84,9 @@ func receive(t *testing.T, sub *VideoSubscription) VideoFrame {
 }
 
 func TestVideoBackpressureStopsReadsAndControlsRemainAvailable(t *testing.T) {
+	oldGrace := pipelineIdleGrace
+	pipelineIdleGrace = 150 * time.Millisecond
+	defer func() { pipelineIdleGrace = oldGrace }()
 	h, f := testHub()
 	sub := h.Subscribe(common.STREAM_TYPE_H264_WEBRTC)
 	defer sub.Close()
@@ -114,9 +117,32 @@ func TestVideoBackpressureStopsReadsAndControlsRemainAvailable(t *testing.T) {
 	}
 	sub.Close()
 	eventually(t, func() bool { h.mutex.Lock(); defer h.mutex.Unlock(); return !h.running })
-	if f.closes.Load() == 0 {
-		t.Fatal("last client did not release IPC")
+	// The capture pipeline must survive the idle grace: reopening the UVC card
+	// toggles HDMI hotplug on the host.
+	h.mutex.Lock()
+	scheduled := h.closeTimer != nil
+	h.mutex.Unlock()
+	if !scheduled {
+		t.Fatal("idle close was not scheduled")
 	}
+	if f.closes.Load() != 0 {
+		t.Fatal("capture pipeline closed immediately instead of waiting for the idle grace")
+	}
+	// Resubscribing within the grace cancels the scheduled close.
+	next := h.Subscribe(common.STREAM_TYPE_H264_WEBRTC)
+	receive(t, next)
+	h.mutex.Lock()
+	cancelled := h.closeTimer == nil
+	h.mutex.Unlock()
+	if !cancelled {
+		t.Fatal("resubscribe did not cancel the idle close timer")
+	}
+	time.Sleep(2 * pipelineIdleGrace)
+	if f.closes.Load() != 0 {
+		t.Fatal("resubscribe within the idle grace did not keep the pipeline open")
+	}
+	next.Close()
+	eventually(t, func() bool { return f.closes.Load() > 0 })
 }
 
 func TestVideoMultiClientFanoutAndBlockedClientCancellation(t *testing.T) {
@@ -152,6 +178,9 @@ func TestVideoMultiClientFanoutAndBlockedClientCancellation(t *testing.T) {
 }
 
 func TestVideoCancellationReleasesIPCWhileNetworkWriterIsBusy(t *testing.T) {
+	oldGrace := pipelineIdleGrace
+	pipelineIdleGrace = 150 * time.Millisecond
+	defer func() { pipelineIdleGrace = oldGrace }()
 	h, f := testHub()
 	sub := h.Subscribe(common.STREAM_TYPE_H264_WEBRTC)
 	done := make(chan struct{})
@@ -160,8 +189,11 @@ func TestVideoCancellationReleasesIPCWhileNetworkWriterIsBusy(t *testing.T) {
 	receive(t, sub) // The writer has taken a frame and now blocks on the network.
 	eventually(t, func() bool { return f.reads.Load() == 2 })
 	close(done)
-	eventually(t, func() bool { return f.closes.Load() > 0 })
 	eventually(t, func() bool { h.mutex.Lock(); defer h.mutex.Unlock(); return !h.running })
+	if f.closes.Load() != 0 {
+		t.Fatal("capture pipeline closed immediately instead of waiting for the idle grace")
+	}
+	eventually(t, func() bool { return f.closes.Load() > 0 })
 	if f.reads.Load() != 2 {
 		t.Fatal("capture continued after the writer was cancelled")
 	}
