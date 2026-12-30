@@ -124,12 +124,12 @@ export const Screen = () => {
 
   async function updateQuality(quality: number | undefined) {
     if (!quality || quality < 1 || quality > 100) {
-      quality = 80;
+      quality = 60;
     }
 
     const rsp = await api.setQuality(quality);
     if (rsp.code !== 0) {
-      return 80;
+      return 60;
     }
 
     return quality;

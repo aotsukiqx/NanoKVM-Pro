@@ -151,6 +151,53 @@ export const Keyboard = () => {
     };
   }, [isKeyboardEnabled]);
 
+  // Some browsers still map Backspace to "Back" when keyboard capture is off
+  // (e.g. while a settings/paste modal is open and focus is on the page
+  // body) and Alt+Left/Right always means history navigation. Swallow those
+  // navigation defaults unless Backspace is actually editing a web input, so
+  // deleting text on the remote host never sends the browser to the previous
+  // page. Capture phase so it runs before React handlers; do not stop
+  // propagation so handleKeyDown can still forward the key when capture is on.
+  useEffect(() => {
+    function isEditableTarget(target: EventTarget | null) {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      const tag = target.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = (target as HTMLInputElement).type.toLowerCase();
+        return ![
+          'button',
+          'checkbox',
+          'radio',
+          'submit',
+          'reset',
+          'range',
+          'color',
+          'file',
+          'image'
+        ].includes(type);
+      }
+      return target.closest('[contenteditable="true"]') !== null;
+    }
+
+    function guardBrowserNavigation(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
+
+      const isHistoryBack = event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
+      const isBackspace =
+        event.key === 'Backspace' && !event.ctrlKey && !event.metaKey && !event.altKey;
+
+      if (!isHistoryBack && !isBackspace) return;
+      if (isBackspace && isEditableTarget(event.target)) return;
+
+      event.preventDefault();
+    }
+
+    document.addEventListener('keydown', guardBrowserNavigation, true);
+    return () => document.removeEventListener('keydown', guardBrowserNavigation, true);
+  }, []);
+
   function sendReport(report: Uint8Array) {
     const data = new Uint8Array([MessageEvent.Keyboard, ...report]);
     client.send(data);

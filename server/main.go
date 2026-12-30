@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -71,9 +72,23 @@ func run() {
 	router.Init(r)
 	httpAddr := fmt.Sprintf(":%d", conf.Port.Http)
 
+	// Cap the kernel send buffer per connection: with a slow viewer link a
+	// multi-megabyte TCP send queue alone adds ~1 s of latency to the MJPEG
+	// stream (the socket accepts frames long before they reach the client).
+	srv := &http.Server{
+		Addr:    httpAddr,
+		Handler: r,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if tc, ok := c.(*net.TCPConn); ok {
+				_ = tc.SetWriteBuffer(128 << 10)
+			}
+			return ctx
+		},
+	}
+
 	if conf.Proto == "http" {
 		log.Printf("Starting HTTP server on %s\n", httpAddr)
-		if err := r.Run(httpAddr); err != nil {
+		if err := srv.ListenAndServe(); err != nil {
 			log.Fatalf("HTTP server failed: %v", err)
 		}
 	} else {
@@ -82,7 +97,8 @@ func run() {
 
 		go runRedirect(httpAddr, httpsAddr)
 
-		if err := r.RunTLS(httpsAddr, conf.Cert.Crt, conf.Cert.Key); err != nil {
+		srv.Addr = httpsAddr
+		if err := srv.ListenAndServeTLS(conf.Cert.Crt, conf.Cert.Key); err != nil {
 			log.Fatalf("HTTPS server failed: %v", err)
 		}
 	}

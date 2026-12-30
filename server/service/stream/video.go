@@ -88,7 +88,16 @@ type VideoHub struct {
 	lastFrame  time.Time
 	lastIDR    time.Time
 	onFrame    func()
+	closeTimer *time.Timer
 }
+
+// pipelineIdleGrace keeps ffmpeg (and therefore the capture card's UVC
+// stream) alive for a short while after the last viewer leaves. Closing the
+// UVC stream makes the MS2109 drop HDMI hotplug on the host, which removes
+// the capture display from the host's desktop; a brief grace period means
+// page reloads, mobile network blips and slow-client reconnects no longer
+// toggle the host display.
+const pipelineIdleGrace = 30 * time.Second
 
 var videoHubOnce sync.Once
 var videoHub *VideoHub
@@ -123,7 +132,9 @@ func (h *VideoHub) SetMode(mode int) {
 	}
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
+	h.cancelCloseLocked()
 	if !h.IsMode(mode) {
+		log.Infof("stream: mode change %d -> %d (subs=%d)", h.mode.Load(), mode, len(h.subs))
 		// Complete the old read and release its socket before a new reader can
 		// configure the codec. Reconnection replays libkvm's confirmed settings.
 		h.source.CloseVideoStream()
@@ -155,6 +166,8 @@ func (h *VideoHub) Subscribe(mode int) *VideoSubscription {
 	done := make(chan struct{})
 	sub := &VideoSubscription{Frames: frames, Updates: updates, Done: done, frames: frames, updates: updates, done: done, hub: h, mode: mode, waitKey: true}
 	h.subs[sub] = struct{}{}
+	h.cancelCloseLocked()
+	log.Infof("stream: subscribe sub=%p mode=%d subs=%d hubMode=%d", sub, mode, len(h.subs), h.mode.Load())
 	if h.IsMode(mode) {
 		h.idrPending.Store(true)
 	} else {
@@ -168,14 +181,39 @@ func (h *VideoHub) unsubscribe(sub *VideoSubscription) {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
 	if _, exists := h.subs[sub]; !exists {
+		log.Infof("stream: unsubscribe sub=%p not-subscribed subs=%d", sub, len(h.subs))
 		return
 	}
 	delete(h.subs, sub)
 	close(sub.done) // Frames stays open: a handoff may be outside the mutex.
+	log.Infof("stream: unsubscribe sub=%p mode=%d subs=%d active=%v", sub, sub.mode, len(h.subs), h.hasActiveLocked())
 	if !h.hasActiveLocked() {
+		h.scheduleCloseLocked()
+	}
+}
+
+func (h *VideoHub) cancelCloseLocked() {
+	if h.closeTimer != nil {
+		h.closeTimer.Stop()
+		h.closeTimer = nil
+	}
+}
+
+func (h *VideoHub) scheduleCloseLocked() {
+	if h.closeTimer != nil {
+		return
+	}
+	h.closeTimer = time.AfterFunc(pipelineIdleGrace, func() {
+		h.mutex.Lock()
+		defer h.mutex.Unlock()
+		h.closeTimer = nil
+		if h.hasActiveLocked() {
+			return
+		}
+		log.Infof("stream: idle grace elapsed, closing capture pipeline")
 		h.source.CloseVideoStream()
 		h.lastFrame = time.Time{}
-	}
+	})
 }
 
 func (h *VideoHub) hasActiveLocked() bool {
@@ -192,6 +230,8 @@ func (h *VideoHub) startLocked() {
 		return
 	}
 	h.running = true
+	h.lastFrame = time.Time{}
+	log.Infof("stream: hub run loop start (subs=%d)", len(h.subs))
 	go h.run()
 }
 
@@ -203,6 +243,7 @@ func (h *VideoHub) run() {
 		if !h.hasActiveLocked() {
 			h.running = false // Subscribe holds this mutex: no lost restart.
 			h.mutex.Unlock()
+			log.Infof("stream: hub run loop exit (no active subs)")
 			return
 		}
 		frame, targets := h.readLocked()

@@ -220,6 +220,7 @@ func (k *KvmVision) ensureLocked() {
 	}
 	k.cmd, k.running, k.lastErr = cmd, true, ""
 	k.restarts++
+	log.Infof("kvmvision: ffmpeg started (mode=%s, restarts=%d)", modeName(k.mode), k.restarts)
 	go k.pump(stdout)
 	go func() {
 		_ = cmd.Wait()
@@ -253,7 +254,11 @@ func (k *KvmVision) push(data []byte, result int) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	const maxQueued = 30
+	// Keep the handoff to the network writer fresh: a deep queue just adds
+	// display latency when the viewer's link is slower than the capture
+	// (e.g. a 4 Mbps VPN: 30 queued frames = >1 s behind). Dropping old frames
+	// and always sending new ones keeps the KVM responsive instead.
+	const maxQueued = 3
 	if len(k.frames) >= maxQueued {
 		k.frames = k.frames[1:] // drop oldest rather than unbounded growth
 	}
@@ -467,7 +472,14 @@ func (k *KvmVision) SetMjpegQuality(quality uint16) int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if quality > 0 && quality <= 100 {
-		k.cfg.MjpegQuality = int(quality)
+		if k.cfg.MjpegQuality != int(quality) {
+			k.cfg.MjpegQuality = int(quality)
+			// ffmpeg reads -q:v at start; restart so a quality change in the
+			// UI applies immediately instead of on the next viewing session.
+			if k.running {
+				k.stopLocked()
+			}
+		}
 	}
 	return 0
 }
@@ -476,7 +488,12 @@ func (k *KvmVision) SetFps(fps uint8) int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if fps > 0 {
-		k.cfg.FPS = int(fps)
+		if k.cfg.FPS != int(fps) {
+			k.cfg.FPS = int(fps)
+			if k.running {
+				k.stopLocked()
+			}
+		}
 	}
 	return 0
 }
@@ -512,6 +529,7 @@ func (k *KvmVision) RequestIDR() int {
 func (k *KvmVision) CloseVideoStream() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	log.Infof("kvmvision: CloseVideoStream (wasRunning=%v)", k.running)
 	k.stopLocked()
 }
 

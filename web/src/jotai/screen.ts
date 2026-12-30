@@ -11,7 +11,7 @@ export const videoParametersAtom = atom<VideoParameters>({
   fps: 0, // 0 - 120
   scale: 1,
   rotation: 0,
-  quality: 80 // 1-100 (only for mjpeg)
+  quality: 60 // 1-100 (only for mjpeg); 80 saturates a ~4 Mbps remote link
 });
 
 export const videoStatusAtom = atom<VideoStatus>(VideoStatus.Normal);

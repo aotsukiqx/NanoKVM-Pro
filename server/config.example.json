@@ -16,7 +16,7 @@
     "fps": 30,
     "bitrateKbps": 8000,
     "gop": 30,
-    "mjpegQuality": 80,
+    "mjpegQuality": 60,
     "rateControl": "vbr",
     "ffmpeg": "ffmpeg"
   },
