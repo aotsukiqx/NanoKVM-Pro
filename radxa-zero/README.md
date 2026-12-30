@@ -24,6 +24,36 @@ port lives on the `radxa-zero` branch of this fork.
 See [`server/PORTING.md`](../server/PORTING.md) for the full list of server-side
 changes relative to SIpeed upstream.
 
+## Forked streaming and keyboard changes
+
+Beyond the base port, this fork carries low-latency streaming fixes tuned for
+slow remote links (WiFi/VPN) on top of the MJPEG-only pipeline:
+
+- **MJPEG-only** streaming is forced for every request (see above).
+- **10 s per-frame write timeout** (`server/service/stream/mjpeg/streamer.go`):
+  a slow client is no longer dropped after 1 s bursts; dead connections are
+  still abandoned.
+- **3-frame capture queue** (`server/common/kvm_vision.go`): dropping old
+  frames keeps the displayed video fresh instead of building >1 s of latency.
+- **128 KB TCP send buffer** (`server/main.go`): caps the kernel send queue per
+  connection, removing ~1 s of buffering latency on slow viewer links.
+- **30 s idle grace** (`server/service/stream/video.go`): the capture pipeline
+  (ffmpeg + UVC stick) stays open for 30 s after the last viewer leaves, so
+  page reloads, network blips and reconnects no longer reopen the card and
+  toggle HDMI hotplug on the host (which flickered/removed the host display).
+- **Web MJPEG auto-reconnect** (`web/src/pages/desktop/screen/mjpeg.tsx`): a
+  plain `<img>` player retries the stream every 1.5 s on error instead of
+  staying stuck on the old fallback icon.
+- **Browser Backspace guard** (`web/src/pages/desktop/keyboard/index.tsx`):
+  Backspace (unless editing a web input) and Alt+Left/Right no longer trigger
+  browser history navigation while controlling the remote host.
+- **Default MJPEG quality 60** (`config.example.json`, `web/src/jotai/screen.ts`,
+  screen settings fallback): quality 80 saturated a ~4 Mbps remote link.
+
+Connection start/end, subscribe/unsubscribe, mode changes and ffmpeg
+start/close are logged (`mjpeg:`, `stream:`, `kvmvision:` prefixes) so stream
+problems are diagnosable from `journalctl -u nanokvm`.
+
 ## Deployment layout
 
 | Path | Source | Notes |
