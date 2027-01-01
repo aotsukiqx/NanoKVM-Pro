@@ -16,7 +16,7 @@ existing Radxa Zero (S905Y2) deployment is unaffected.
 | Kernel | Armbian mainline 6.18 current | **Armbian vendor 6.1.172** (mainline has no encoder node) — must be held |
 | Encoder path | V4L2/`libx264` | `/dev/mpp_service` (Rockchip MPP, not V4L2) |
 | ffmpeg | system `ffmpeg` (libx264) | `/usr/lib/jellyfin-ffmpeg/ffmpeg` (jellyfin-ffmpeg8 8.1.3-1 **resolute** arm64; `--enable-rkmpp --enable-rkrga`) |
-| USB | USB-C OTG (UDC `ff400000.usb`), USB-A host | **USB-C1** = USB 2.0 OTG **+ power**; **USB-C2** = USB 3.0 host (capture card). OTG needs overlay `rk3568-dwc3-peripheral` → UDC `23000000.usb` |
+| USB | USB-C OTG (UDC `ff400000.usb`), USB-A host | **USB-C1** = USB 2.0 OTG **+ power**; **USB-C2** = USB 3.0 host (capture card). Base DTB `usb@fcc00000` is `dr_mode=otg` → UDC `fcc00000.usb` exists already on 26.11.13; overlay `rk3568-dwc3-peripheral` forces `peripheral` (recommended) |
 | WiFi | brcmfmac | WiFi 6 AIC8800 (`aic8800_fdrv`, in Armbian image via PR #8049) |
 | Capture card node | `/dev/video1` was unstable | use `/dev/v4l/by-id/usb-MACROSILICON_USB_Video-video-index0` |
 
@@ -103,7 +103,7 @@ Do **not** `apt upgrade` the kernel to current/mainline — it has no
 ls /boot/dtb/rockchip/overlay | grep dwc3       # expect rk3568-dwc3-peripheral.dtbo
 # /boot/armbianEnv.txt: add (or prepend to)  overlays=rk3568-dwc3-peripheral
 sudo reboot
-ls /sys/class/udc                              # expect 23000000.usb
+ls /sys/class/udc                              # expect fcc00000.usb
 ```
 The gadget script picks the first UDC, so `/etc/nanokvm/usb-gadget.sh` is
 unchanged. USB-C1 is also the power input — ⏳ test power + gadget on the same
@@ -125,7 +125,7 @@ if it says "no UDC yet".
 
 ### 6. Verify (must-pass checklist)
 
-- [ ] `/sys/class/udc` = `23000000.usb`; `cat /sys/class/udc/*/state` =
+- [ ] `/sys/class/udc` = `fcc00000.usb`; `cat /sys/class/udc/*/state` =
       `configured` after plugging into the host; host lists `GLAB` / `GLAB HID`
       and keyboard + relative mouse work (macOS: finish Keyboard Setup
       Assistant; mouse mode = relative).

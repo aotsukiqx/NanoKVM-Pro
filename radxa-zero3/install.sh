@@ -41,7 +41,7 @@ KVM_UNIT=$(pick nanokvm.service) || { echo "missing nanokvm.service" >&2; exit 1
 [ -d "$STAGE/web" ] || { echo "missing $STAGE/web/ (see header)" >&2; exit 1; }
 
 # --- kernel hygiene: stay on the vendor 6.1 kernel (mainline has no rkmpp) ---
-apt-mark hold $(dpkg -l 'linux-image-*' 'linux-dtb-*' 2>/dev/null | awk '/^ii/{print $2}') >/dev/null 2>&1 || true
+apt-mark hold $(dpkg -l 'linux-image-*' 'linux-dtb-*' 'linux-headers-*' 2>/dev/null | awk '/^ii/{print $2}') >/dev/null 2>&1 || true
 echo "held kernel packages:"; apt-mark showhold || true
 
 # --- USB-C1 OTG peripheral mode overlay (UDC 23000000.usb) -----------------
@@ -64,9 +64,13 @@ elif [ ! -x "$FFMPEG_BIN" ]; then
   echo "WARN: no jellyfin-ffmpeg deb in $STAGE and $FFMPEG_BIN missing; h264_rkmpp will not work" >&2
 fi
 if [ -x "$FFMPEG_BIN" ]; then
-  "$FFMPEG_BIN" -hide_banner -encoders 2>/dev/null | grep -q h264_rkmpp \
-    && echo "jellyfin-ffmpeg: h264_rkmpp encoder present" \
-    || echo "WARN: $FFMPEG_BIN has no h264_rkmpp; check the deb" >&2
+  # capture the list first: `ffmpeg ... | grep -q` under `set -o pipefail`
+  # makes ffmpeg die of SIGPIPE(141) once grep exits, faking a negative.
+  encs=$("$FFMPEG_BIN" -hide_banner -encoders 2>/dev/null || true)
+  case "$encs" in
+    *h264_rkmpp*) echo "jellyfin-ffmpeg: h264_rkmpp encoder present" ;;
+    *) echo "WARN: $FFMPEG_BIN has no h264_rkmpp; check the deb" >&2 ;;
+  esac
 fi
 [ -e /dev/mpp_service ] && echo "MPP: /dev/mpp_service present" || echo "WARN: /dev/mpp_service missing (vendor kernel not booted?)"
 
