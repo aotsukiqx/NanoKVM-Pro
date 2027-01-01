@@ -61,7 +61,7 @@ existing Radxa Zero (S905Y2) deployment is unaffected.
    standby 5 V) reboots the board (~20 s to start nanokvm), by which time POST
    is over — for full BIOS/boot capture the board needs standby power or an
    independent 5 V supply (Y-cable / powered hub / GPIO 5V pins) while
-   USB-C1 carries the gadget data.
+   USB-C1 carries the gadget data. See "Host wiring" below.
 6. `pumpH264()` aliasing fix (`server/common/kvm_vision.go`): it used to keep
    `[][]byte` NAL payloads that were sub-slices of the shared 32 KiB read
    buffer `buf`. The next `Read()` overwrote `buf` before `flush()`, so the
@@ -69,6 +69,48 @@ existing Radxa Zero (S905Y2) deployment is unaffected.
    flagged as P frames**. The Direct streamer then sent keyflag=0 forever and
    the browser never initialized WebCodecs (black canvas, bytes flowing).
    Fixed by recording the NAL type (`[]int`) at parse time.
+7. **GPIO power button** (`server/service/vm/gpio.go`,
+   `config.GpioPin`): the `power`/`reset` actions pulse the configured Linux
+   GPIO as a momentary switch to **GND** (open-drain emulation): export the
+   pin if needed, idle = high-impedance input, press = drive LOW for the
+   requested duration (web "short" = 800 ms, "long" = slider 1–30 s), release
+   = back to input. The pin is never driven high, so it is safe when the host
+   button line is pulled up below the 3.3 V GPIO bank (e.g. the Q8B PMIC PON
+   `PHONE_ON_N` net). The upstream Pro code pulsed active-high (1 then 0) —
+   that was the LT6911 board, do not reuse. `radxa-zero3/config.json` enables
+   `gpio.power = 97` (header pin 11 = GPIO3_A1, see "Host wiring").
+
+## Host wiring (Radxa Dragon Q8B, verified 2027-01-02)
+
+The board is a **USB device** (gadget) on USB-C1; the host is a USB **host**.
+A hub's upstream port is a device-side port (must go to the host) and its
+downstream ports are host-side (must go to devices). Wiring the hub the other
+way around leaves both ends unmatched: UDC stays `not attached`, the host never
+enumerates the hub.
+
+```
+Q8B USB-A  <-  externally powered hub (upstream)
+                     |- downstream: Zero 3W USB-C1 (OTG)   <- power + HID gadget
+                     |- ... (after the rewrite the capture card is on
+                             Zero 3W USB-C2 directly)
+Zero 3W pin 9  (GND) <-> Q8B GND
+Zero 3W pin 11 (GPIO97 / GPIO3_A1) <-> Q8B PWR pin   (button: short to GND)
+```
+
+- Use a Q8B **USB-A** port for the hub upstream. The Q8B Type-C ports showed
+  `qcom_pmic_glink pmic-glink: Failed to create device link ... connector@0`
+  and never enumerated anything in host role during bring-up.
+- The hub must be self-powered in a way that feeds **downstream VBUS**; that
+  VBUS powers the Zero 3W (USB-C1 power in). If the hub's external power only
+  passes through to the upstream host, the board dies with the host.
+- Q8B PWR pin: [docs](https://docs.radxa.com/dragon/q8b/hardware-use/power) —
+  shorting PWR to GND = pressing the power button (off → on; while on the
+  action is the OS `Power Button Behavior`, default **suspend**, set it to
+  **Power off** for a remote on/off button; long hold forces a PMIC reset).
+- GPIO97/GPIO3_A1: 3.3 V bank, idles as input with the SoC pull-down enabled
+  (the kernel 6.1 rockchip GPIO driver cannot change bias from sysfs/chardev,
+  confirmed: `PIN_CONFIG_BIAS_DISABLE` is `-ENOTSUPP` and the bias flags are a
+  no-op), and is driven low only during the pulse.
 
 ## Artifacts already prepared (on the Mac, 2026-12-30)
 
@@ -221,6 +263,16 @@ if it says "no UDC yet".
   invalid** to the decoder (180 `Error submitting packet` in 6 s, net
   ~30 fps output). So 1080p30 is the stable maximum; config stays
   1920x1080/fps 30/GOP 30.
-- HID on a real host (USB-C1 OTG+power → GLAB / GLAB HID enumeration +
-  keyboard/mouse injection) and the WebCodecs picture in a browser still
-  need the owner's hands-on check (UDC was `not attached` during bring-up).
+- **Host wiring + HID (2027-01-02):** with the hub upstream on a Q8B USB-A
+  port and Zero 3W USB-C1 on a hub downstream port, UDC =
+  `configured`/`high-speed`, Q8B enumerates `1d6b:0104 GLAB HID` (3 HID
+  interfaces) and registers Keyboard + Mouse (relative) + Mouse (absolute,
+  js0). Injection test from the board (`/dev/hidg0/1/2` → Q8B
+  `/dev/input/event5/6/7`): `EV_KEY`, `REL_X`, `ABS_X/ABS_Y` all arrive
+  (hidg write latency 0.1–7 ms, all three interfaces polled). Earlier
+  "keyboard reaches a host but host doesn't see the gadget" was purely the
+  reversed hub wiring.
+- Still to verify: cold-boot UEFI screen capture (board must stay powered
+  while Q8B boots — keepCapture holds HDMI HPD), and the GPIO97 → Q8B PWR
+  power-button pulse (web power menu; Q8B `Power Button Behavior` set to
+  Power off / long-press reset).

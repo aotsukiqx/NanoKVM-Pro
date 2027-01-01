@@ -48,12 +48,12 @@ func GpioPath(pin int) string {
 	return filepath.Join("/sys/class/gpio", fmt.Sprintf("gpio%d", pin), "value")
 }
 
-// GpioConfigured reports whether a named control (power/reset/powerLed/hddLed)
-// is enabled in config and has a pin assigned.
-func GpioConfigured(name string) (string, bool) {
+// GpioPin returns the configured Linux GPIO number for a named control
+// (power/reset/powerLed/hddLed), or false when disabled or unassigned.
+func GpioPin(name string) (int, bool) {
 	g := GetInstance().GPIO
 	if !g.Enabled {
-		return "", false
+		return -1, false
 	}
 	var pin int
 	switch name {
@@ -66,6 +66,19 @@ func GpioConfigured(name string) (string, bool) {
 	case "hddLed":
 		pin = g.HDDLED
 	default:
+		return -1, false
+	}
+	if pin < 0 {
+		return -1, false
+	}
+	return pin, true
+}
+
+// GpioConfigured reports whether a named control (power/reset/powerLed/hddLed)
+// is enabled in config and has a pin assigned, returning its sysfs value path.
+func GpioConfigured(name string) (string, bool) {
+	pin, ok := GpioPin(name)
+	if !ok {
 		return "", false
 	}
 	if p := GpioPath(pin); p != "" {

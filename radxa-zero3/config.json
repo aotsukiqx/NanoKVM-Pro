@@ -1,12 +1,29 @@
 {
   "proto": "https",
-  "port": { "http": 80, "https": 443 },
-  "cert": { "crt": "/etc/nanokvm/server.crt", "key": "/etc/nanokvm/server.key" },
-  "logger": { "level": "info", "file": "stdout" },
+  "port": {
+    "http": 80,
+    "https": 443
+  },
+  "cert": {
+    "crt": "/etc/nanokvm/server.crt",
+    "key": "/etc/nanokvm/server.key"
+  },
+  "logger": {
+    "level": "info",
+    "file": "stdout"
+  },
   "authentication": "enable",
-  "jwt": { "secretKey": "", "refreshTokenDuration": 2678400, "revokeTokensOnLogout": true },
+  "jwt": {
+    "secretKey": "",
+    "refreshTokenDuration": 2678400,
+    "revokeTokensOnLogout": true
+  },
   "stun": "stun.l.google.com:19302",
-  "turn": { "turnAddr": "", "turnUser": "", "turnCred": "" },
+  "turn": {
+    "turnAddr": "",
+    "turnUser": "",
+    "turnCred": ""
+  },
   "deviceNumber": "radxa-zero3w-01",
   "video": {
     "device": "/dev/v4l/by-id/usb-MACROSILICON_USB_Video-video-index0",
@@ -22,7 +39,19 @@
     "ffmpeg": "/usr/lib/jellyfin-ffmpeg/ffmpeg",
     "keepCapture": true
   },
-  "hid": { "keyboard": "/dev/hidg0", "mouse": "/dev/hidg1", "touchpad": "/dev/hidg2" },
-  "wifi": { "interface": "wlan0" },
-  "gpio": { "enabled": false, "power": -1, "reset": -1, "powerLed": -1, "hddLed": -1 }
+  "hid": {
+    "keyboard": "/dev/hidg0",
+    "mouse": "/dev/hidg1",
+    "touchpad": "/dev/hidg2"
+  },
+  "wifi": {
+    "interface": "wlan0"
+  },
+  "gpio": {
+    "enabled": true,
+    "power": 97,
+    "reset": -1,
+    "powerLed": -1,
+    "hddLed": -1
+  }
 }
