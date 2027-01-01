@@ -45,6 +45,13 @@ existing Radxa Zero (S905Y2) deployment is unaffected.
    by-id MS2109, 1080p30, 1500 kbps, cbr, https).
 4. `radxa-zero3/install.sh`: seeds config/cert, installs jellyfin-ffmpeg deb,
    adds the OTG overlay, holds the kernel, installs server/web/gadget/units.
+5. `pumpH264()` aliasing fix (`server/common/kvm_vision.go`): it used to keep
+   `[][]byte` NAL payloads that were sub-slices of the shared 32 KiB read
+   buffer `buf`. The next `Read()` overwrote `buf` before `flush()`, so the
+   IDR check `n[0]&0x1F == 5` read stale garbage and **rkmpp IDR frames were
+   flagged as P frames**. The Direct streamer then sent keyflag=0 forever and
+   the browser never initialized WebCodecs (black canvas, bytes flowing).
+   Fixed by recording the NAL type (`[]int`) at parse time.
 
 ## Artifacts already prepared (on the Mac, 2026-12-30)
 

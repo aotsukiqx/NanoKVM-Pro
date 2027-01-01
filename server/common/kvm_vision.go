@@ -344,15 +344,20 @@ func (k *KvmVision) pumpH264(r io.Reader) {
 	// SPS/PPS/SEI stay in the same AU as the IDR slices that follow them so
 	// WebCodecs receives self-contained keyframes.
 	var cur []byte
-	var nals [][]byte
+	// Track only the NAL type of every NAL in the current AU: the NAL payload
+	// is a sub-slice of the shared read buffer `buf`, which the next Read
+	// overwrites — keeping the payload slices and re-reading n[0] at flush
+	// time read stale bytes and mis-flagged rkmpp IDR frames as P frames
+	// (no keyframe → WebCodecs never initialized → black screen).
+	var nalTypes []int
 	hasSlice := false
 	flush := func() {
-		if len(nals) == 0 {
+		if len(nalTypes) == 0 {
 			return
 		}
 		isIDR := false
-		for _, n := range nals {
-			if len(n) > 0 && n[0]&0x1F == 5 {
+		for _, t := range nalTypes {
+			if t == 5 {
 				isIDR = true
 			}
 		}
@@ -361,7 +366,7 @@ func (k *KvmVision) pumpH264(r io.Reader) {
 			res = int(IMG_H264_TYPE_IF)
 		}
 		k.push(cur, res)
-		cur, nals = nil, nil
+		cur, nalTypes = nil, nil
 		hasSlice = false
 	}
 	buf := make([]byte, 32*1024)
@@ -408,7 +413,7 @@ func (k *KvmVision) pumpH264(r io.Reader) {
 				startCode := []byte{0, 0, 0, 1}
 				cur = append(cur, startCode...)
 				cur = append(cur, nal...)
-				nals = append(nals, nal)
+				nalTypes = append(nalTypes, typ)
 				if isSlice {
 					hasSlice = true
 				}
