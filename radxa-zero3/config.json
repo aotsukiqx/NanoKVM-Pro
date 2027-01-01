@@ -19,7 +19,8 @@
     "mjpegQuality": 60,
     "rateControl": "cbr",
     "encoder": "rkmpp",
-    "ffmpeg": "/usr/lib/jellyfin-ffmpeg/ffmpeg"
+    "ffmpeg": "/usr/lib/jellyfin-ffmpeg/ffmpeg",
+    "keepCapture": true
   },
   "hid": { "keyboard": "/dev/hidg0", "mouse": "/dev/hidg1", "touchpad": "/dev/hidg2" },
   "wifi": { "interface": "wlan0" },

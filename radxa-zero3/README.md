@@ -45,7 +45,24 @@ existing Radxa Zero (S905Y2) deployment is unaffected.
    by-id MS2109, 1080p30, 1500 kbps, cbr, https).
 4. `radxa-zero3/install.sh`: seeds config/cert, installs jellyfin-ffmpeg deb,
    adds the OTG overlay, holds the kernel, installs server/web/gadget/units.
-5. `pumpH264()` aliasing fix (`server/common/kvm_vision.go`): it used to keep
+5. `video.keepCapture` (enabled in `radxa-zero3/config.json`): the MS2109
+   only asserts HDMI hotplug (HPD) to the controlled host **while a UVC stream
+   is open**; with nobody watching, the server used to close ffmpeg and the
+   host saw "no display", so BIOS/boot output never went out over HDMI (the
+   picture only appeared once the OS display driver initialised). With
+   `keepCapture` the server holds a passthrough `-c:v copy -f null -` ffmpeg
+   on the capture device (`common/kvm_vision.go` `keepAlive*`) at boot and
+   after the 30 s idle grace, so HPD stays asserted continuously; on the first
+   viewer the keepalive is killed (waits for the process to exit so V4L2 is
+   released) and the real pipeline starts (~10% of one core for the keepalive,
+   measured 0.16s user + 0.42s sys per 5 s).
+   NOTE: this only helps if the board itself is powered while the host boots.
+   The board is bus-powered from USB-C1, so a cold host power-on (no USB
+   standby 5 V) reboots the board (~20 s to start nanokvm), by which time POST
+   is over — for full BIOS/boot capture the board needs standby power or an
+   independent 5 V supply (Y-cable / powered hub / GPIO 5V pins) while
+   USB-C1 carries the gadget data.
+6. `pumpH264()` aliasing fix (`server/common/kvm_vision.go`): it used to keep
    `[][]byte` NAL payloads that were sub-slices of the shared 32 KiB read
    buffer `buf`. The next `Read()` overwrote `buf` before `flush()`, so the
    IDR check `n[0]&0x1F == 5` read stale garbage and **rkmpp IDR frames were

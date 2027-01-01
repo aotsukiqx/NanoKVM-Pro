@@ -65,6 +65,7 @@ type Video struct {
 	RateControl  string `json:"rateControl"` // cbr | vbr
 	Encoder      string `json:"encoder"`     // libx264 (default, any board) | rkmpp (Rockchip vendor kernel + MPP)
 	Ffmpeg       string `json:"ffmpeg"`      // binary path/name
+	KeepCapture  bool   `json:"keepCapture"` // keep the UVC stream open in a -c:v copy passthrough when nobody watches: MS2109 only asserts HDMI hotplug while streaming, so this keeps the controlled host seeing a display (BIOS/boot console)
 }
 
 // HID: gadget node paths; empty string disables that device gracefully.

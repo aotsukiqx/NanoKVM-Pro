@@ -50,6 +50,15 @@ type KvmVision struct {
 	lastTry  time.Time
 	cfg      config.Video
 	screen   *Screen
+	// Keepalive ("keepCapture"): a near-zero-cost ffmpeg that holds the V4L2
+	// capture stream open while nobody is watching. The MS2109 only asserts
+	// HDMI hotplug to the controlled host while its UVC stream is active, so
+	// without this the host sees "no monitor" and skips HDMI output during
+	// BIOS/boot (picture only appears once the OS display driver initializes).
+	keepAliveWanted bool
+	keepCmd         *exec.Cmd
+	keepDone        chan struct{}
+	cmdDone         chan struct{} // closed when the current real pipeline exited
 }
 
 type frameOut struct {
@@ -98,6 +107,7 @@ func GetKvmVision() *KvmVision {
 		k.SetMjpegQuality(s.Quality)
 		k.SetFps(s.FPS)
 		k.SetGop(s.GOP)
+		go k.keepAliveLoop()
 		log.Debug("kvm vision (UVC/ffmpeg) initialized; pipeline starts lazily on first read")
 	})
 	return kvmVision
@@ -252,6 +262,9 @@ func (k *KvmVision) ensureLocked() {
 	if time.Since(k.lastTry) < 2*time.Second && k.lastErr != "" {
 		return // backoff after a failure
 	}
+	// The keepalive stream holds the V4L2 device while nobody is watching:
+	// release it before opening the real pipeline.
+	k.stopKeepAliveLocked()
 	k.lastTry = time.Now()
 	k.syncCfgLocked()
 	args := k.argsLocked()
@@ -269,12 +282,14 @@ func (k *KvmVision) ensureLocked() {
 		log.Errorf("%s", k.lastErr)
 		return
 	}
-	k.cmd, k.running, k.lastErr = cmd, true, ""
+	gone := make(chan struct{})
+	k.cmd, k.running, k.lastErr, k.cmdDone = cmd, true, "", gone
 	k.restarts++
 	log.Infof("kvmvision: ffmpeg started (mode=%s, restarts=%d)", modeName(k.mode), k.restarts)
 	go k.pump(stdout)
 	go func() {
 		_ = cmd.Wait()
+		close(gone)
 		k.mu.Lock()
 		if k.cmd == cmd {
 			k.running = false
@@ -469,7 +484,7 @@ func (k *KvmVision) pop(wantH264 bool) ([]byte, int) {
 func (k *KvmVision) ReadMjpeg(width, height, quality uint16) ([]byte, int) {
 	k.mu.Lock()
 	if k.mode != STREAM_TYPE_MJPEG {
-		k.stopLocked()
+		k.stopAndWaitLocked()
 		k.mode = STREAM_TYPE_MJPEG
 	}
 	k.mu.Unlock()
@@ -482,7 +497,7 @@ func (k *KvmVision) ReadMjpeg(width, height, quality uint16) ([]byte, int) {
 func (k *KvmVision) ReadH264(width, height, bitRate uint16) ([]byte, int) {
 	k.mu.Lock()
 	if k.mode != STREAM_TYPE_H264_WEBRTC && k.mode != STREAM_TYPE_H264_DIRECT {
-		k.stopLocked()
+		k.stopAndWaitLocked()
 		k.mode = STREAM_TYPE_H264_WEBRTC
 	}
 	k.mu.Unlock()
@@ -506,9 +521,112 @@ func (k *KvmVision) stopLocked() {
 	if k.cmd != nil && k.cmd.Process != nil {
 		_ = k.cmd.Process.Kill()
 	}
-	k.cmd, k.running = nil, false
+	k.cmd, k.running, k.cmdDone = nil, false, nil
 	k.frames = nil
 	k.cond.Broadcast()
+}
+
+// stopAndWaitLocked stops the pipeline and waits (up to 1s) for the ffmpeg
+// process to actually exit so the V4L2 device is released before it is
+// reopened (keepalive switch or mode change). The process-exit goroutine
+// closes the done channel before taking k.mu, so waiting here cannot deadlock.
+func (k *KvmVision) stopAndWaitLocked() {
+	done := k.cmdDone
+	k.stopLocked()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// SetKeepCapture turns the idle keepalive capture stream on/off. When on, the
+// V4L2 device stays open (discarding frames via -c:v copy) whenever the real
+// pipeline is not running, so the host keeps seeing a connected HDMI display.
+func (k *KvmVision) SetKeepCapture(on bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.keepAliveWanted = on
+	if on {
+		if !k.running {
+			k.startKeepAliveLocked()
+		}
+	} else {
+		k.stopKeepAliveLocked()
+	}
+}
+
+// keepAliveArgsLocked is a passthrough-only ffmpeg: open the V4L2 device and
+// discard the compressed MJPEG packets without decoding or encoding (~1% CPU).
+// Keeping the UVC stream active is what holds the capture card's HDMI HPD.
+func (k *KvmVision) keepAliveArgsLocked() []string {
+	c := k.cfg
+	return []string{
+		"-hide_banner", "-loglevel", "error",
+		"-f", "v4l2", "-input_format", c.InputFormat,
+		"-video_size", fmt.Sprintf("%dx%d", c.Width, c.Height),
+		"-framerate", fmt.Sprintf("%d", c.FPS),
+		"-i", c.Device,
+		"-c:v", "copy", "-f", "null", "-",
+	}
+}
+
+func (k *KvmVision) startKeepAliveLocked() {
+	if k.keepCmd != nil || k.running {
+		return
+	}
+	k.syncCfgLocked()
+	args := k.keepAliveArgsLocked()
+	cmd := exec.Command(k.cfg.Ffmpeg, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		log.Errorf("kvmvision: keepalive ffmpeg start: %v", err)
+		return
+	}
+	done := make(chan struct{})
+	k.keepCmd, k.keepDone = cmd, done
+	log.Infof("kvmvision: keepalive capture started (UVC stream held, HDMI HPD asserted)")
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			log.Warnf("kvmvision: keepalive ffmpeg exited: %s", msg)
+		}
+		k.mu.Lock()
+		if k.keepCmd == cmd {
+			k.keepCmd, k.keepDone = nil, nil
+		}
+		k.mu.Unlock()
+	}()
+}
+
+// stopKeepAliveLocked kills the keepalive process and waits for it to exit so
+// the V4L2 device is free for the real pipeline. Must be called with k.mu held.
+func (k *KvmVision) stopKeepAliveLocked() {
+	cmd, done := k.keepCmd, k.keepDone
+	k.keepCmd, k.keepDone = nil, nil
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = cmd.Process.Kill()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
+}
+
+// keepAliveLoop re-arms the keepalive stream if it died (capture card re-plug,
+// a brief EBUSY right after the real pipeline stopped, ...).
+func (k *KvmVision) keepAliveLoop() {
+	for range time.Tick(500 * time.Millisecond) {
+		k.mu.Lock()
+		if k.keepAliveWanted && !k.running && k.keepCmd == nil {
+			k.startKeepAliveLocked()
+		}
+		k.mu.Unlock()
+	}
 }
 
 func (k *KvmVision) SetRateControl(mode uint8) int {
@@ -595,12 +713,18 @@ func (k *KvmVision) CloseVideoStream() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	log.Infof("kvmvision: CloseVideoStream (wasRunning=%v)", k.running)
-	k.stopLocked()
+	k.stopAndWaitLocked()
+	// With keepCapture the capture card must stay "plugged in" to the host:
+	// fall back to the passthrough keepalive stream instead of going dark.
+	if k.keepAliveWanted {
+		k.startKeepAliveLocked()
+	}
 }
 
 func (k *KvmVision) Close() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.stopLocked()
+	k.stopAndWaitLocked()
+	k.stopKeepAliveLocked()
 	log.Debug("stop kvm vision (UVC/ffmpeg)")
 }

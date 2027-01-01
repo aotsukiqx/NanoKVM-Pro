@@ -38,6 +38,14 @@ func initialize() {
 	// init screen parameters
 	_ = common.GetScreen()
 
+	// keepCapture: hold the UVC capture stream (and with it the capture
+	// card's HDMI hotplug to the controlled host) while nobody is watching,
+	// so BIOS/boot output is rendered to the card and can be seen later.
+	if conf := config.GetInstance(); conf.Video.KeepCapture {
+		common.GetKvmVision().SetKeepCapture(true)
+		log.Printf("video.keepCapture enabled: idle capture stream keeps HDMI HPD asserted")
+	}
+
 	// run mouse jiggler
 	jiggler.GetJiggler().Run()
 
