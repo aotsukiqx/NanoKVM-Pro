@@ -193,6 +193,13 @@ func (k *KvmVision) argsLocked() []string {
 				rc = "VBR"
 			}
 			args = append(args,
+				// The MS2109 capture card outputs 4:2:2 MJPEG at 1080p.
+				// mjpeg_rkmpp cannot decode that 4:2:2 stream and
+				// scale_rkrga needs hardware frames, so the 4:2:2->nv12
+				// conversion runs in swscale. `neighbor` cuts swscale CPU
+				// by ~25% (measured on RK3566: 1080p30 ~2.5 cores vs
+				// ~3.2) with no visible loss after 4:2:0 encoding.
+				"-sws_flags", "neighbor",
 				"-c:v", "h264_rkmpp",
 				"-rc_mode", rc,
 				"-b:v", fmt.Sprintf("%dk", bitrate),

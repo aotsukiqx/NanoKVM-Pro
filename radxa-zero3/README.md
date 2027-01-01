@@ -135,8 +135,9 @@ if it says "no UDC yet".
 - [ ] Open web UI over https; journal shows
       `kvmvision: ffmpeg started (mode=h264_direct, restarts=1)` and ffmpeg is
       **not** restart-looping; `pgrep -a ffmpeg` shows `-c:v h264_rkmpp`.
-- [ ] CPU during a 1080p30 stream: expect low (tens of percent, not ~300%);
-      `uptime` load stays < 2.
+- [ ] CPU during a 1080p30 stream: expect **~2 cores** of the 4xA55 (see
+      "Verified on hardware" below — the MJPEG 4:2:2 software decode +
+      4:2:2->nv12 swscale dominate, the hardware encoder itself is ~6%).
 - [ ] WebCodecs decodes from the first keyframe and after page reload inside
       the 30 s grace (SPS/PPS repeated per IDR via `dump_extra`); check the
       browser console for decoder errors and that the codec string derived is
@@ -166,3 +167,36 @@ if it says "no UDC yet".
 - MPP permissions: if the service is ever moved off root, add a udev rule for
   `/dev/mpp_service` (MODE="0666").
 - The Web UI "update" tab is Sipeed OTA — do not use it on this port.
+
+### 7. Verified on hardware (2027-01-01, Armbian 26.11.13, kernel 6.1.172-vendor)
+
+- Install + reboot persistence: `rk3568-dwc3-peripheral` overlay → UDC
+  `fcc00000.usb` (base DTB is already `dr_mode=otg`, so the UDC exists even
+  before the overlay; the overlay just forces peripheral);
+  `nanokvm`/`nanokvm-gadget` active; capture card by-id stable; hidg0/1/2;
+  HTTPS cert + JWT secret persisted; kernel `image`/`dtb`/`headers` all held.
+- Encoder: `-c:v h264_rkmpp` works; ~5% CPU in `enc0:0:h264_rkmpp` + ~1% in
+  `mpp_h264e`, no restart loop. Bitstream: SPS `profile_idc=0x4D`,
+  `level_idc=0x28` → WebCodecs string `avc1.4D4028`; each IDR AU carries
+  exactly 1 SPS + 1 PPS (`dump_extra=freq=keyframe`, no duplicates); 60
+  frames → 60 AUs, P AUs split on `first_mb_in_slice == 0` (`pumpH264` OK).
+- **CPU truth:** the MS2109 emits **4:2:2 MJPEG** (`SOF0` sampling
+  0x21/0x11; the card only offers MJPG and YUYV — YUYV is 5 fps at 1080p, so
+  MJPG is the only path). `mjpeg_rkmpp` fails on that 4:2:2 stream
+  (`errinfo` frame → 0 bytes; it does work on 4:2:0 MJPEG) and `scale_rkrga`
+  only accepts hardware frames (software frames fail with `-38`), so the
+  decode + 4:2:2→nv12 conversion run on the CPU. Per-thread at 1080p30:
+  MJPEG software decode ~1 core (single thread, ~55 fps ceiling),
+  swscale ~1–2 cores, rkmpp encode ~0.06 core. Measured 1080p30 end-to-end:
+  ~3.2 cores without flags, **~2.0–2.5 cores with `-sws_flags neighbor`**
+  (now hardcoded in `argsLocked()` for the rkmpp branch; saves ~25%).
+- **60 fps is not reachable end-to-end:** RK3566 VEPU spec is 1080p60 and the
+  encoder alone sustains ~55 fps from raw nv12, but (a) the single-threaded
+  4:2:2 MJPEG decode ceiling is ~55 fps before any conversion, and (b) the
+  card's 1080p60 mode delivers ~60 frames/s of which **every other packet is
+  invalid** to the decoder (180 `Error submitting packet` in 6 s, net
+  ~30 fps output). So 1080p30 is the stable maximum; config stays
+  1920x1080/fps 30/GOP 30.
+- HID on a real host (USB-C1 OTG+power → GLAB / GLAB HID enumeration +
+  keyboard/mouse injection) and the WebCodecs picture in a browser still
+  need the owner's hands-on check (UDC was `not attached` during bring-up).
