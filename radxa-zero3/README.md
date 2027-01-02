@@ -132,9 +132,19 @@ Zero 3W pin 11 (GPIO97 / GPIO3_A1) <-> Q8B PWR pin   (button: short to GND)
   makes the gpio3 probe fail (`unable to find group for node ...`) and
   `gpiochip` for GPIO3 (gpio 96–127) disappears.
 
+### Verified with the overlay (2027-01-02, Q8B wired)
+
+- Idle 6 s: Q8B `/dev/input/event0` (pmic_pwrkey) 0 bytes, no press.
+- Short press 800 ms (web short / `power` action): Q8B `HandlePowerKey=poweroff`
+  → clean shutdown (SSH dropped, ping lost 10:51:58). Another 800 ms press
+  powered it back on (new boot 10:52:52, GLAB gadget re-enumerated).
+- Long press 8 s: PMIC hard reset once (board saw dwc3 resets 10:53:46–47 and
+  10:54:00–01; new boot 10:53:57); **no reset loop**, `event0` idle afterwards.
+  Still prefer short press (graceful off/on); long press is force-reset only.
+
 ## Artifacts already prepared (on the Mac, 2026-12-30)
 
-`~/Downloads/radxa-zero3w-prep/`:
+`/Volumes/LLMs/Download/bots/bot-7/radxa-zero3w-prep/`: (was ~/Downloads/)
 
 - `Armbian_26.11.3_Radxa-zero3_resolute_vendor_6.1.172_minimal.img.xz`
   (410 MiB, sha256 `40667aa986c04707b5961a6166978bf1daab71040410c948cbad5888e47e85ca`,
