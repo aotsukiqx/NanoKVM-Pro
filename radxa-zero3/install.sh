@@ -54,6 +54,29 @@ if ! grep -q 'rk3568-dwc3-peripheral' /boot/armbianEnv.txt 2>/dev/null; then
   echo "added rk3568-dwc3-peripheral to /boot/armbianEnv.txt (takes effect after reboot)"
 fi
 
+# --- GPIO97 (pin 11) pull-down: disable bias so the button line is high-Z ----
+# The power-button pin must idle high-impedance (open button; the host PMIC's
+# pull-up holds the line high).  RK3566 defaults to input + internal pull-down
+# and the 6.1 gpio driver cannot change bias, so install a DT overlay that sets
+# the gpio3 pin-97 pinctrl default state to bias-disable.
+OVERLAY_SRC=$(pick gpio97-pull-none.dts || true)
+if [ -n "${OVERLAY_SRC:-}" ] && [ -d /boot/dtb ] && command -v dtc >/dev/null 2>&1; then
+  if ! grep -q 'gpio97-pull-none' /boot/armbianEnv.txt 2>/dev/null; then
+    install -d -m 755 /boot/overlay-user
+    dtc -@ -q -I dts -O dtb -o /tmp/gpio97-pull-none.dtbo "$OVERLAY_SRC"
+    install -m 644 /tmp/gpio97-pull-none.dtbo /boot/overlay-user/gpio97-pull-none.dtbo
+    install -m 644 "$OVERLAY_SRC" /boot/overlay-user/gpio97-pull-none.dts
+    if grep -q '^user_overlays=' /boot/armbianEnv.txt; then
+      sed -i 's/^user_overlays=/user_overlays=gpio97-pull-none /' /boot/armbianEnv.txt
+    else
+      echo 'user_overlays=gpio97-pull-none' >> /boot/armbianEnv.txt
+    fi
+    echo "installed gpio97-pull-none DT overlay (takes effect after reboot)"
+  fi
+else
+  echo "WARN: gpio97-pull-none overlay not installed (need gpio97-pull-none.dts, /boot/dtb and dtc)" >&2
+fi
+
 # --- runtime deps + jellyfin-ffmpeg (h264_rkmpp) ---------------------------
 apt-get update
 apt-get install -y --no-install-recommends v4l-utils openssl

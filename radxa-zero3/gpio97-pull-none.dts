@@ -1,0 +1,35 @@
+// Disable the RK3566 internal pull-down on GPIO3_A1 (header pin 11, gpio 97)
+// so the pin is high-Z when idle.  Wired to the Radxa Dragon Q8B PMIC PON line
+// (PWR_KEY_CON, 1.8 V, internal pull-up): a pull-down here loads the power
+// button line, and after a long press (PMIC hard reset) it can hold PON low
+// -> PMIC reset loop.  With bias disabled the line floats: GND from pin 9 via
+// the kvm-server opens the button (drive low with direction "out"), then
+// releases back to "in" (high-Z).
+//
+// rockchip pinctrl DT layout: children of /pinctrl are functions, their
+// children are pin groups (rockchip_pinctrl_parse_functions).  The function
+// node name becomes the mux function; the group node name must match the
+// node referenced by pinctrl-0.
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target = <&pinctrl>;
+		__overlay__ {
+			gpio97_pull: gpio97-pull {
+				gpio97_pull_none: gpio97-pull-none {
+					rockchip,pins = <3 0x01 0x00 &pcfg_pull_none>;
+				};
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&gpio3>;
+		__overlay__ {
+			pinctrl-names = "default";
+			pinctrl-0 = <&gpio97_pull_none>;
+		};
+	};
+};

@@ -103,14 +103,34 @@ Zero 3W pin 11 (GPIO97 / GPIO3_A1) <-> Q8B PWR pin   (button: short to GND)
 - The hub must be self-powered in a way that feeds **downstream VBUS**; that
   VBUS powers the Zero 3W (USB-C1 power in). If the hub's external power only
   passes through to the upstream host, the board dies with the host.
-- Q8B PWR pin: [docs](https://docs.radxa.com/dragon/q8b/hardware-use/power) —
-  shorting PWR to GND = pressing the power button (off → on; while on the
-  action is the OS `Power Button Behavior`, default **suspend**, set it to
-  **Power off** for a remote on/off button; long hold forces a PMIC reset).
-- GPIO97/GPIO3_A1: 3.3 V bank, idles as input with the SoC pull-down enabled
-  (the kernel 6.1 rockchip GPIO driver cannot change bias from sysfs/chardev,
-  confirmed: `PIN_CONFIG_BIAS_DISABLE` is `-ENOTSUPP` and the bias flags are a
-  no-op), and is driven low only during the pulse.
+- Q8B PWR pin (header J20: pin1 = EXT12V_IN **never touch**, pin2 = GND,
+  pin3 = PWR_KEY_CON → R146 1K → PMIC PON `PHONE_ON_N`, 1.8 V domain with
+  internal pull-up, in parallel with the K1 button to GND):
+  [docs](https://docs.radxa.com/dragon/q8b/hardware-use/power) — shorting PWR to
+  GND = pressing the power button (off → on; while on the action is the OS
+  `Power Button Behavior`, default **suspend**, set it to **Power off** for a
+  remote on/off button; long hold (~7 s+) forces a PMIC hard reset).
+- GPIO97/GPIO3_A1: 3.3 V bank. It must be **high-Z while idle** (like an open
+  button, PMIC pull-up holds the line high) and only driven low during the
+  pulse. The RK3566 pin defaults to input **with the internal pull-down
+  enabled**, and the kernel 6.1 rockchip GPIO driver cannot change bias from
+  sysfs/chardev (`PIN_CONFIG_BIAS_DISABLE` is `-ENOTSUPP`). With the pull-down
+  the line is loaded low; after a long press (PMIC hard reset, 2027-01-02:
+  web long-press 8 s, PMIC reset ~6.7 s in) the host came back up with the
+  line still low, the PMIC saw the key held and hard-reset again every
+  ~15.5 s ("infinite reboot"). Fix: DT overlay `gpio97-pull-none.dts` (group
+  `gpio97-pull-none` under function node `gpio97-pull` in `&pinctrl`, applied
+  via `pinctrl-0` on `&gpio3`; installed to `/boot/overlay-user/` and listed
+  in `user_overlays=` in `/boot/armbianEnv.txt`; `install.sh` does this).
+  Verify after reboot: `pin 97 (gpio3-1): input bias disabled` in
+  `/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinconf-pins` and
+  `fe760000.gpio current state: default` in `pinctrl-handles`; reading gpio97
+  as input then returns 1 (line held high by the PMIC pull-up). Without the
+  overlay `gpio3` still works but the idle level is wrong.
+- Note: the overlay's pinctrl group **must** be nested under a function node
+  (`/pinctrl/<function>/<group>`): a group placed directly under `/pinctrl`
+  makes the gpio3 probe fail (`unable to find group for node ...`) and
+  `gpiochip` for GPIO3 (gpio 96–127) disappears.
 
 ## Artifacts already prepared (on the Mac, 2026-12-30)
 
