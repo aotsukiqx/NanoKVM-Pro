@@ -14,7 +14,7 @@ type PowerLongProps = {
 export const PowerLong = ({ showConfirm, isLoading, setIsLoading }: PowerLongProps) => {
   const { t } = useTranslation();
 
-  const [duration, setDuration] = useState(8);
+  const [duration, setDuration] = useState(16);
 
   function power() {
     if (isLoading) return;
@@ -55,7 +55,7 @@ export const PowerLong = ({ showConfirm, isLoading, setIsLoading }: PowerLongPro
 
       <div className="px-3">
         <Slider
-          defaultValue={8}
+          defaultValue={16}
           min={1}
           max={30}
           tooltip={{ placement: 'bottom' }}

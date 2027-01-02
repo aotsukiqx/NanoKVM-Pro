@@ -138,9 +138,14 @@ Zero 3W pin 11 (GPIO97 / GPIO3_A1) <-> Q8B PWR pin   (button: short to GND)
 - Short press 800 ms (web short / `power` action): Q8B `HandlePowerKey=poweroff`
   → clean shutdown (SSH dropped, ping lost 10:51:58). Another 800 ms press
   powered it back on (new boot 10:52:52, GLAB gadget re-enumerated).
-- Long press 8 s: PMIC hard reset once (board saw dwc3 resets 10:53:46–47 and
+- Long press: PMIC hard reset once (board saw dwc3 resets 10:53:46–47 and
   10:54:00–01; new boot 10:53:57); **no reset loop**, `event0` idle afterwards.
   Still prefer short press (graceful off/on); long press is force-reset only.
+- **Long-press threshold: 15 s** (owner tested the same day while Q8B was in
+  the macOS/EFI experiment: 8 s and 14 s presses did nothing, 15 s reset it).
+  The web "long press" slider is a 1–30 s range, so its default was raised
+  from 8 s to **16 s** (`web/src/pages/desktop/menu/power/power-long.tsx`) to
+  sit just above the threshold.
 
 ## Artifacts already prepared (on the Mac, 2026-12-30)
 
